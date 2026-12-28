@@ -1,0 +1,319 @@
+export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+
+export type SkillKey =
+  | 'acrobatics'
+  | 'animal-handling'
+  | 'arcana'
+  | 'athletics'
+  | 'deception'
+  | 'history'
+  | 'insight'
+  | 'intimidation'
+  | 'investigation'
+  | 'medicine'
+  | 'nature'
+  | 'perception'
+  | 'performance'
+  | 'persuasion'
+  | 'religion'
+  | 'sleight-of-hand'
+  | 'stealth'
+  | 'survival';
+
+export type AbilityScores = Record<AbilityKey, number>;
+export type ADBadge = 'A' | 'D';
+
+export interface SaveEntry {
+  proficient: boolean;
+  bonusOverride?: number | null;
+  ad?: ADBadge | null;
+  note?: string;
+}
+
+export interface SkillEntry extends SaveEntry {
+  expertise?: boolean;
+}
+
+export type SavingThrows = Record<AbilityKey, SaveEntry>;
+export type Skills = Record<SkillKey, SkillEntry>;
+
+export interface Senses {
+  extras: string;
+  passiveOverrides: Partial<Record<'perception' | 'investigation' | 'insight', number | null>>;
+}
+
+export interface Proficiencies {
+  armor: string;
+  weapons: string;
+  tools: string;
+  languages: string;
+}
+
+export interface Defenses {
+  resistances: string;
+  immunities: string;
+  vulnerabilities: string;
+}
+
+export interface Reminder {
+  condition: string;
+  scope: 'save' | 'skill' | 'attack' | 'initiative';
+  target?: string;
+  mode: 'A' | 'D' | 'FAIL';
+  reason: string;
+}
+
+export interface ConditionDefinition {
+  id: string;
+  name: string;
+  summary: string;
+  effects: string[];
+  reminders: Reminder[];
+  exhaustion?: boolean;
+}
+
+export interface ActiveCondition {
+  id: string;
+  conditionId?: string;
+  name: string;
+  level?: number;
+  custom?: boolean;
+  description?: string;
+  effects?: string[];
+}
+
+export type ActionCategory = 'attack' | 'action' | 'bonus' | 'reaction' | 'other' | 'limited';
+
+export interface Uses {
+  max: number;
+  used: number;
+  recharge: 'short' | 'long';
+}
+
+export interface Mastery {
+  name: string;
+  description: string;
+}
+
+export interface ActionItem {
+  id: string;
+  name: string;
+  category: ActionCategory;
+  type: string;
+  attackBonus?: number | null;
+  bonusOverride?: number | null;
+  range: string;
+  hitDc?: number | null;
+  damage: string;
+  damageType: string;
+  notes: string;
+  description: string;
+  properties: string[];
+  mastery?: Mastery | null;
+  source: string;
+  tags: string[];
+  equipped: boolean;
+  uses?: Uses | null;
+  custom?: { pactWeapon?: boolean };
+}
+
+export interface Spell {
+  id: string;
+  name: string;
+  level: number;
+  school: string;
+  castingTime: string;
+  range: string;
+  components: string;
+  duration: string;
+  concentration: boolean;
+  ritual: boolean;
+  roll?: 'attack' | 'save' | null;
+  attackBonus?: number | null;
+  saveDc?: number | null;
+  damage: string;
+  damageType: string;
+  description: string;
+  source: string;
+  tags: string[];
+  freeCast: boolean;
+}
+
+export interface SpellSlot {
+  level: number;
+  max: number;
+  used: number;
+}
+
+export interface PactMagic {
+  enabled: boolean;
+  level: number;
+  max: number;
+  used: number;
+}
+
+export interface SpellSection {
+  ability: AbilityKey;
+  className: string;
+  slots: SpellSlot[];
+  pact: PactMagic;
+  items: Spell[];
+}
+
+export type InventoryCategory = 'equipment' | 'backpack' | 'attunement' | 'other';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category: InventoryCategory;
+  description: string;
+  quantity: number;
+  weight: number;
+  cost: string;
+  equipped: boolean;
+  attuned: boolean;
+  notes: string;
+  properties: string[];
+  source: string;
+  tags: string[];
+  custom?: { pactWeapon?: boolean };
+}
+
+export type CoinKey = 'cp' | 'sp' | 'ep' | 'gp' | 'pp';
+export type Coins = Record<CoinKey, number>;
+
+export interface InventorySection {
+  coins: Coins;
+  items: InventoryItem[];
+}
+
+export type FeatureCategory = 'class' | 'species' | 'feat';
+
+export interface Feature {
+  id: string;
+  name: string;
+  category: FeatureCategory;
+  source: string;
+  description: string;
+  uses?: Uses | null;
+  tags: string[];
+}
+
+export interface Background {
+  background: string;
+  species: string;
+  originFeat: string;
+  alignment: string;
+  age: string;
+  height: string;
+  weight: string;
+  size: string;
+  faith: string;
+  appearance: string;
+  personality: string;
+  ideals: string;
+  bonds: string;
+  flaws: string;
+  backstory: string;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  updated_at: string;
+}
+
+export interface Extras {
+  allies: string;
+  organizations: string;
+  contacts: string;
+  enemies: string;
+  other: string;
+}
+
+export interface Character {
+  id: string;
+  owner_id?: string;
+  share_token: string;
+  share_enabled: boolean;
+  name: string;
+  subtitle: string;
+  gender: string;
+  species: string;
+  class_line: string;
+  portrait_url: string | null;
+  level: number;
+  xp: number;
+  xp_next: number;
+  current_hp: number;
+  max_hp: number;
+  temp_hp: number;
+  ac: number;
+  speed: number;
+  initiative_bonus: number;
+  proficiency_bonus: number;
+  heroic_inspiration: boolean;
+  ability_scores: AbilityScores;
+  saving_throws: SavingThrows;
+  skills: Skills;
+  senses: Senses;
+  proficiencies: Proficiencies;
+  defenses: Defenses;
+  conditions: ActiveCondition[];
+  actions: ActionItem[];
+  spells: SpellSection;
+  inventory: InventorySection;
+  features: Feature[];
+  background: Background;
+  notes: Note[];
+  extras: Extras;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SheetTab = 'actions' | 'spells' | 'inventory' | 'features' | 'background' | 'notes' | 'extras';
+
+export type DrawerKind = 'action' | 'spell' | 'inventory' | 'feature' | 'condition';
+
+export interface DrawerTarget {
+  kind: DrawerKind;
+  id: string;
+}
+
+export interface ReviewField {
+  key: string;
+  label: string;
+  group: string;
+  status: 'ok' | 'uncertain' | 'missing';
+  note?: string;
+  value?: string;
+}
+
+export interface ImportResult {
+  draft: Character;
+  fields: ReviewField[];
+  source: 'acroform' | 'text';
+  warnings: string[];
+  extractedCount: number;
+}
+
+export type HpUpdate = {
+  current_hp: number;
+  temp_hp: number;
+  updated_at?: string;
+};
+
+export interface ConditionAnchor {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
+export type DrawerData =
+  | { kind: 'action'; item: ActionItem }
+  | { kind: 'spell'; item: Spell }
+  | { kind: 'inventory'; item: InventoryItem }
+  | { kind: 'feature'; item: Feature }
+  | { kind: 'condition'; item: ActiveCondition };

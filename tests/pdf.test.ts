@@ -1,0 +1,250 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parsePdfBytes } from '../src/lib/pdf-server';
+import { mapAcroFields, mapPdfText, parseActionsText, parseFeaturesText, parseInventoryText, parseSpellsText } from '../src/lib/pdf';
+import { POST } from '../src/app/api/import-pdf/route';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const fixture = (name: string) => readFile(path.join(__dirname, 'fixtures', name));
+
+test('filled AcroForm PDF maps every review area', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('acroform.pdf')));
+  assert.equal(result.source, 'acroform');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Veyra Stonebrow');
+  assert.equal(c.gender, 'female');
+  assert.equal(c.species, 'Half-Orc');
+  assert.equal(c.class_line, 'Fighter 5');
+  assert.equal(c.background.species, 'Half-Orc');
+  assert.equal(c.level, 5);
+  assert.equal(c.xp, 6500);
+  assert.equal(c.xp_next, 14000);
+  assert.equal(c.proficiency_bonus, 3);
+  assert.equal(c.ac, 18);
+  assert.equal(c.speed, 30);
+  assert.equal(c.initiative_bonus, 0, 'Initiative 2 minus DEX +2 is a 0 misc bonus');
+  assert.deepEqual(c.ability_scores, { str: 18, dex: 14, con: 16, int: 10, wis: 12, cha: 8 });
+
+  assert.equal(c.max_hp, 52);
+  assert.equal(c.current_hp, 44);
+  assert.equal(c.temp_hp, 4);
+
+  assert.equal(c.saving_throws.str.proficient, true);
+  assert.equal(c.saving_throws.dex.proficient, false);
+  assert.equal(c.saving_throws.con.proficient, true);
+  assert.equal(c.saving_throws.int.proficient, false);
+  assert.equal(c.saving_throws.wis.proficient, false);
+  assert.equal(c.saving_throws.cha.proficient, false);
+
+  assert.equal(c.skills.acrobatics.proficient, true);
+  assert.equal(c.skills.athletics.proficient, true);
+  assert.equal(c.skills.athletics.expertise, true);
+  assert.equal(c.skills.intimidation.proficient, true);
+  assert.equal(c.skills.perception.proficient, false);
+
+  assert.equal(c.senses.passiveOverrides.perception, 12);
+  assert.equal(c.senses.extras, 'Darkvision 60 ft.');
+  assert.equal(c.proficiencies.armor, 'All Armor, Shields');
+  assert.equal(c.proficiencies.weapons, 'Simple and Martial Weapons');
+  assert.equal(c.proficiencies.tools, "Smith's Tools");
+  assert.equal(c.proficiencies.languages, 'Common, Orc');
+  assert.equal(c.defenses.resistances, 'Fire');
+
+  assert.equal(c.actions.length, 3);
+  assert.deepEqual(
+    c.actions.map((action) => action.name),
+    ['Greataxe', 'Handaxe', 'Eldritch Blast'],
+  );
+  assert.equal(c.actions[0].attackBonus, 8);
+  assert.equal(c.actions[0].range, '5 ft.');
+  assert.equal(c.actions[0].damage, '1d12+4');
+  assert.equal(c.actions[0].damageType, 'Slashing');
+  assert.equal(c.actions[0].notes, 'Heavy');
+  assert.equal(c.actions[1].range, '20/60 ft.');
+  assert.equal(c.actions[2].damageType, 'Force');
+  assert.equal(c.actions[2].notes, 'Agonizing Blast');
+
+  assert.equal(c.spells.items.length, 4);
+  assert.deepEqual(
+    c.spells.items.map((spell) => `${spell.level}:${spell.name}`),
+    ['0:Fire Bolt', '0:Prestidigitation', '1:Hex', '1:Shield'],
+  );
+  assert.match(c.spells.items[0].description, /ranged spell attack/);
+
+  assert.equal(c.inventory.items.length, 3);
+  assert.equal(c.inventory.items[0].name, 'Greataxe');
+  assert.equal(c.inventory.items[0].quantity, 1);
+  assert.equal(c.inventory.items[0].weight, 7);
+  assert.equal(c.inventory.items[0].cost, '30 gp');
+  assert.equal(c.inventory.items[1].name, "Explorer's Pack");
+  assert.equal(c.inventory.items[1].weight, 55);
+  assert.equal(c.inventory.items[1].cost, '10 gp');
+  assert.equal(c.inventory.items[2].name, 'Rope');
+  assert.equal(c.inventory.items[2].quantity, 2);
+  assert.equal(c.inventory.items[2].weight, 5);
+
+  assert.equal(c.features.length, 2);
+  assert.equal(c.features[0].name, 'Second Wind');
+  assert.match(c.features[0].description, /Bonus Action/);
+  assert.equal(c.features[0].category, 'class');
+
+  assert.equal(c.notes.length, 1);
+  assert.match(c.notes[0].body, /Keep an eye on the pass/);
+  assert.match(c.notes[0].body, /Remember to rage first/);
+  assert.equal(c.background.background, 'Soldier');
+  assert.equal(c.background.alignment, 'Lawful Good');
+  assert.equal(c.background.originFeat, 'Savage Attacker');
+  assert.match(c.background.backstory, /Raised in the mountain hold/);
+  assert.match(c.extras.allies, /Stonebrow clan/);
+
+  assert.equal(result.fields.length, 23);
+  assert.deepEqual(result.fields.filter((field) => field.status !== 'ok'), [], 'all review areas should be Found in the filled fixture');
+  assert.equal(result.extractedCount, 23);
+  assert.equal(result.warnings.length, 0);
+
+  // Sanity-check computed values against the imported sheet.
+  assert.equal(c.subtitle, 'female Half-Orc Fighter 5');
+});
+
+test('flattened PDF falls back to text and marks estimated fields for review', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('flattened.pdf')));
+  assert.equal(result.source, 'text');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Veyra Stonebrow');
+  assert.equal(c.gender, 'female');
+  assert.equal(c.species, 'Half-Orc');
+  assert.equal(c.class_line, 'Fighter 5');
+  assert.equal(c.level, 5);
+  assert.equal(c.xp, 6500);
+  assert.equal(c.xp_next, 14000);
+  assert.deepEqual(c.ability_scores, { str: 18, dex: 14, con: 16, int: 10, wis: 12, cha: 8 });
+  assert.equal(c.max_hp, 52);
+  assert.equal(c.current_hp, 44);
+  assert.equal(c.ac, 18);
+  assert.equal(c.speed, 30);
+  assert.equal(c.initiative_bonus, 0);
+  assert.equal(c.proficiency_bonus, 3);
+
+  assert.equal(c.senses.passiveOverrides.perception, 12);
+  assert.equal(c.senses.passiveOverrides.investigation, 10);
+  assert.equal(c.senses.extras, 'Darkvision 60 ft.');
+  assert.equal(c.proficiencies.armor, 'All Armor, Shields');
+  assert.equal(c.proficiencies.weapons, 'Simple and Martial Weapons');
+  assert.equal(c.proficiencies.tools, 'Smiths Tools');
+  assert.equal(c.proficiencies.languages, 'Common, Orc');
+  assert.equal(c.defenses.resistances, 'Fire');
+
+  assert.deepEqual(c.actions.map((action) => action.name), ['Greataxe', 'Handaxe']);
+  assert.equal(c.actions[0].attackBonus, 8);
+  assert.equal(c.actions[0].damage, '1d12+4');
+  assert.equal(c.actions[1].range, '20/60 ft.');
+
+  assert.deepEqual(c.spells.items.map((spell) => `${spell.level}:${spell.name}`), ['0:Fire Bolt', '1:Hex']);
+  assert.deepEqual(c.inventory.items.map((item) => `${item.name} x${item.quantity}`), ['Greataxe x1', 'Rope x2']);
+  assert.equal(c.inventory.items[0].weight, 7);
+  assert.equal(c.inventory.items[0].cost, '30 gp');
+  assert.equal(c.inventory.items[1].weight, 5);
+
+  assert.equal(c.features.length, 1);
+  assert.equal(c.features[0].name, 'Second Wind');
+  assert.equal(c.background.background, 'Soldier');
+  assert.equal(c.background.alignment, 'Lawful Good');
+  assert.match(c.background.backstory, /Raised in the mountain hold/);
+  assert.match(c.background.backstory, /Trained as a shield guard/);
+  assert.match(c.notes[0].body, /Keep an eye on the pass/);
+
+  assert.equal(result.fields.find((field) => field.key === 'name')?.status, 'uncertain');
+  assert.equal(result.fields.find((field) => field.key === 'actions')?.status, 'uncertain');
+  assert.equal(result.fields.find((field) => field.key === 'saving_throws')?.status, 'missing');
+  assert.equal(result.fields.find((field) => field.key === 'skills')?.status, 'missing');
+  assert.ok(result.warnings.some((warning) => /No filled AcroForm fields/i.test(warning)));
+});
+
+test('empty AcroForm field list gives defaults and marks every area missing', () => {
+  const result = mapAcroFields([]);
+  assert.equal(result.source, 'acroform');
+  assert.equal(result.draft.name, 'Unnamed Adventurer');
+  assert.equal(result.draft.level, 1);
+  assert.equal(result.fields.length, 23);
+  assert.ok(result.fields.every((field) => field.status === 'missing'));
+  assert.equal(result.extractedCount, 0);
+});
+
+test('text map handles multiline leveled spell headings', () => {
+  const result = mapPdfText('Name: Test Mage\nSpells:\nCantrip: Fire Bolt\n2nd-level: Misty Step\n3rd Level Spells:\nFireball');
+  assert.equal(result.source, 'text');
+  assert.equal(result.draft.name, 'Test Mage');
+  const levels = result.draft.spells.items.map((spell) => `${spell.level}:${spell.name}`).sort();
+  assert.deepEqual(levels, ['0:Fire Bolt', '2:Misty Step', '3:Fireball']);
+});
+
+test('section parsers keep readable entries and skip headings', () => {
+  const actions = parseActionsText('Attacks\nShortsword +5 5 ft 1d6+3 Piercing, Finesse\nSecond Wind\nSpells');
+  assert.equal(actions.length, 2);
+  assert.equal(actions[0].name, 'Shortsword');
+  assert.equal(actions[0].notes, 'Finesse');
+  assert.equal(actions[1].name, 'Second Wind');
+  assert.equal(actions[1].category, 'other');
+  assert.equal(actions[1].attackBonus, null);
+
+  const items = parseInventoryText("Backpack x1 (5 lb, 10 gp)\nTorch x5\nRations (2 lb)");
+  assert.equal(items.length, 3);
+  assert.equal(items[0].quantity, 1);
+  assert.equal(items[0].weight, 5);
+  assert.equal(items[0].cost, '10 gp');
+  assert.equal(items[1].quantity, 5);
+  assert.equal(items[2].name, 'Rations');
+
+  const spells = parseSpellsText('Cantrip: Light\nShield — 1st-level abjuration\nShield — duplicate', 1);
+  assert.equal(spells.length, 2);
+  assert.equal(spells[0].level, 0);
+  assert.equal(spells[1].name, 'Shield');
+  assert.equal(spells[1].level, 1);
+
+  const features = parseFeaturesText('Darkvision — See in dim light.\nDarkvision — duplicate\nBrave', 'species');
+  assert.equal(features.length, 2);
+  assert.equal(features[0].category, 'species');
+  assert.equal(features[0].description, 'See in dim light.');
+});
+
+test('parsePdfBytes rejects empty, oversized, and unreadable input', async () => {
+  await assert.rejects(() => parsePdfBytes(new Uint8Array()), /empty/i);
+  await assert.rejects(() => parsePdfBytes(new Uint8Array(10 * 1024 * 1024 + 1)), /larger than 10 MB/i);
+  await assert.rejects(() => parsePdfBytes(new TextEncoder().encode('not a pdf')), /Could not read this PDF/i);
+});
+
+test('POST /api/import-pdf validates uploads and imports the fixture', async () => {
+  const url = 'http://localhost/api/import-pdf';
+
+  const okForm = new FormData();
+  okForm.append('file', new File([await fixture('acroform.pdf')], 'acroform.pdf', { type: 'application/pdf' }));
+  const ok = await POST(new Request(url, { method: 'POST', body: okForm }));
+  assert.equal(ok.status, 200);
+  const payload = (await ok.json()) as { source: string; draft: { name: string }; fields: unknown[] };
+  assert.equal(payload.source, 'acroform');
+  assert.equal(payload.draft.name, 'Veyra Stonebrow');
+  assert.equal(payload.fields.length, 23);
+
+  const wrongType = new FormData();
+  wrongType.append('file', new File(['hello'], 'sheet.txt', { type: 'text/plain' }));
+  const wrong = await POST(new Request(url, { method: 'POST', body: wrongType }));
+  assert.equal(wrong.status, 415);
+  assert.match(((await wrong.json()) as { error: string }).error, /Only \.pdf/);
+
+  const noFile = await POST(new Request(url, { method: 'POST', body: new FormData() }));
+  assert.equal(noFile.status, 400);
+
+  const jsonRequest = await POST(new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
+  assert.equal(jsonRequest.status, 415);
+
+  const bigForm = new FormData();
+  bigForm.append('file', new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'big.pdf', { type: 'application/pdf' }));
+  const big = await POST(new Request(url, { method: 'POST', body: bigForm }));
+  assert.equal(big.status, 413);
+  assert.match(((await big.json()) as { error: string }).error, /10 MB/);
+});
