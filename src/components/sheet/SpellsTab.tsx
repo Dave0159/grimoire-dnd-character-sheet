@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Diamond, Search, Settings2, Sparkles } from 'lucide-react';
+import { BookOpenText, Diamond, Plus, Search, Settings2, Sparkles } from 'lucide-react';
 import { ABILITY_KEYS, clamp, formatMod, ordinal, spellBadge, spellStats } from '@/lib/dnd';
 import type { Character, Spell } from '@/lib/types';
 import { ITEM_LABELS } from '@/lib/items';
@@ -77,7 +77,7 @@ function SpellBadge({ spell }: { spell: Spell }) {
   );
 }
 
-export function SpellsTab({ character, readOnly, onOpen, onManage, onChange }: TabProps) {
+export function SpellsTab({ character, readOnly, onOpen, onManage, onChange, onOpenSpellLibrary, onCreateHomebrewSpell }: TabProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<string>('all');
   const stats = spellStats(character);
@@ -103,6 +103,7 @@ export function SpellsTab({ character, readOnly, onOpen, onManage, onChange }: T
         spell.damageType,
         spell.description,
         spell.source,
+        ...(spell.classes ?? []),
         ...spell.tags,
       ]
         .join(' ')
@@ -254,10 +255,24 @@ export function SpellsTab({ character, readOnly, onOpen, onManage, onChange }: T
           ))}
         </div>
         {!readOnly ? (
-          <button type="button" onClick={() => onManage('spell')} className="btn btn-outline btn-sm min-h-8 px-2.5">
-            <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {ITEM_LABELS.spell.manage}
-          </button>
+          <div className="flex flex-wrap gap-1.5">
+            {onOpenSpellLibrary ? (
+              <button type="button" onClick={onOpenSpellLibrary} className="btn btn-outline btn-sm min-h-8 px-2.5" title="Open the Akashic Record spell library">
+                <BookOpenText className="h-3.5 w-3.5" aria-hidden="true" />
+                Akashic Record
+              </button>
+            ) : null}
+            {onCreateHomebrewSpell ? (
+              <button type="button" onClick={onCreateHomebrewSpell} className="btn btn-outline btn-sm min-h-8 px-2.5" title="Create a homebrew spell and share it with other users">
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Homebrew
+              </button>
+            ) : null}
+            <button type="button" onClick={() => onManage('spell')} className="btn btn-outline btn-sm min-h-8 px-2.5">
+              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {ITEM_LABELS.spell.manage}
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -380,8 +395,13 @@ export function SpellsTab({ character, readOnly, onOpen, onManage, onChange }: T
                             <Sparkles className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                             <span className="break-words">{spell.name}</span>
                           </button>
-                          <p className="mt-0.5 break-words text-[10px] leading-snug text-ink/45">
-                            {[spell.school || null, spell.source || null].filter(Boolean).join(' · ') || '—'}
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1 break-words text-[10px] leading-snug text-ink/45">
+                            {spell.homebrew ? (
+                              <span className="chip border-crimson/30 bg-crimson-soft !px-1.5 !py-0 !text-[8px] !tracking-[0.06em] text-crimson-dark" title="Homebrew spell">
+                                HOMEBREW
+                              </span>
+                            ) : null}
+                            <span>{[spell.school || null, spell.source || null].filter(Boolean).join(' · ') || '—'}</span>
                           </p>
                         </td>
                         <td className="break-words px-1.5 py-2 align-top text-[11px] leading-snug text-ink/70" title={spell.castingTime}>

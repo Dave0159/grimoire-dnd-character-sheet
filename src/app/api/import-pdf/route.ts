@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { MAX_PDF_BYTES, parsePdfBytes } from '@/lib/pdf-server';
+import { normalizeLibraryEntry } from '@/lib/spell-library';
+import type { SpellLibraryEntry } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -20,6 +22,39 @@ async function isAuthorized(request: Request): Promise<boolean> {
   });
   const { data, error } = await supabase.auth.getUser(token);
   return !error && !!data.user;
+}
+
+/** Homebrew spells (and seeded PHB rows) stored in Supabase, read with the public key. */
+async function remoteLibrary(): Promise<SpellLibraryEntry[]> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key || !isSupabaseConfigured()) return [];
+  try {
+    const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await supabase.from('spell_library').select('*');
+    if (error || !data) return [];
+    return data
+      .map((row) => {
+        const record = row as Record<string, unknown>;
+        const data = record.data && typeof record.data === 'object' ? (record.data as Record<string, unknown>) : {};
+        return normalizeLibraryEntry({
+          ...data,
+          id: record.id,
+          seed_key: record.seed_key,
+          name: record.name,
+          level: record.level,
+          school: record.school,
+          classes: record.classes,
+          homebrew: record.homebrew,
+          owner_id: record.owner_id,
+          source: record.source,
+        });
+      })
+      .filter((entry): entry is SpellLibraryEntry => !!entry);
+  } catch {
+    // The import still works with the built-in PHB list if the library cannot be read.
+    return [];
+  }
 }
 
 export async function POST(request: Request) {
@@ -48,7 +83,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'The PDF file is empty.' }, { status: 400 });
     }
 
-    const result = await parsePdfBytes(new Uint8Array(await file.arrayBuffer()));
+    const result = await parsePdfBytes(new Uint8Array(await file.arrayBuffer()), await remoteLibrary());
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not import this PDF.';

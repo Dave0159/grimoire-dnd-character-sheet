@@ -21,26 +21,33 @@ import { ShareModal } from '@/components/ShareModal';
 import { CombatStrip } from '@/components/sheet/CombatStrip';
 import { ConditionEditorModal } from '@/components/sheet/ConditionEditorModal';
 import { ConditionPicker } from '@/components/sheet/ConditionPicker';
+import { AkashicNoticeModal } from '@/components/sheet/AkashicNoticeModal';
 import { DetailDrawer } from '@/components/sheet/DetailDrawer';
+import { HomebrewSpellModal } from '@/components/sheet/HomebrewSpellModal';
 import { ItemEditorModal } from '@/components/sheet/ItemEditorModal';
 import { ItemManagerModal, type ManagerRow } from '@/components/sheet/ItemManagerModal';
 import { LeftColumn } from '@/components/sheet/LeftColumn';
 import { ManageCharacterModal } from '@/components/sheet/ManageCharacterModal';
 import { SkillsColumn } from '@/components/sheet/SkillsColumn';
+import { SpellLibraryModal } from '@/components/sheet/SpellLibraryModal';
 import { TabPanel } from '@/components/sheet/TabPanel';
 import { TopStatStrip } from '@/components/sheet/TopStatStrip';
 import {
   applyBackup,
+  createHomebrewSpell,
+  deleteHomebrewSpell,
   getCharacter,
   getCurrentUser,
   getSharedCharacter,
   parseBackupJson,
   subscribeHp,
   updateCharacter,
+  updateHomebrewSpell,
   updateHp,
   updateSharedHp,
   broadcastHp,
 } from '@/lib/backend';
+import { characterClasses, toCharacterSpell } from '@/lib/spell-library';
 import {
   addBuiltinCondition,
   createCustomCondition,
@@ -69,7 +76,18 @@ import {
   type AnyItem,
   type ItemKind,
 } from '@/lib/items';
-import type { AbilityKey, Character, ConditionAnchor, DrawerData, DrawerKind, DrawerTarget, SheetTab, SkillKey } from '@/lib/types';
+import type {
+  AbilityKey,
+  Character,
+  ConditionAnchor,
+  DrawerData,
+  DrawerKind,
+  DrawerTarget,
+  SheetTab,
+  SkillKey,
+  Spell,
+  SpellLibraryEntry,
+} from '@/lib/types';
 
 interface SheetProps {
   mode: 'owner' | 'shared';
@@ -330,6 +348,10 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
   const [conditionPicker, setConditionPicker] = useState<ConditionAnchor | null>(null);
   const [itemManager, setItemManager] = useState<ItemKind | null>(null);
   const [itemEditor, setItemEditor] = useState<ItemEditorState | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [forge, setForge] = useState<{ entry: SpellLibraryEntry | null } | null>(null);
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const [akashicNotice, setAkashicNotice] = useState<{ message: string; spellName: string; version?: string; note?: string } | null>(null);
   const [conditionEditorId, setConditionEditorId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -642,6 +664,56 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
       return { ...previous, features: index === null ? [...list, item as (typeof list)[number]] : list.map((entry, i) => (i === index ? (item as (typeof list)[number]) : entry)) };
     }, success);
     setItemEditor(null);
+  }
+
+  function spellAlreadyOnSheet(spell: Pick<Spell, 'name' | 'level' | 'libraryId'>): boolean {
+    if (!character) return false;
+    return character.spells.items.some(
+      (entry) =>
+        (spell.libraryId && entry.libraryId === spell.libraryId) ||
+        (entry.level === spell.level && entry.name.trim().toLowerCase() === spell.name.trim().toLowerCase()),
+    );
+  }
+
+  function addSpellFromLibrary(spell: Spell) {
+    if (spellAlreadyOnSheet(spell)) {
+      notify(`${spell.name} is already on this sheet.`);
+      return;
+    }
+    void onChange(
+      (previous) => ({ ...previous, spells: { ...previous.spells, items: [...previous.spells.items, spell] } }),
+      `${spell.name} added from the Akashic Record.`,
+    );
+  }
+
+  async function saveHomebrewSpell(entry: SpellLibraryEntry, addToCharacter: boolean): Promise<void> {
+    const editing = !!forge?.entry;
+    const saved = editing ? await updateHomebrewSpell(entry) : await createHomebrewSpell(entry);
+    setLibraryVersion((version) => version + 1);
+    setForge(null);
+    let note = '';
+    if (addToCharacter) {
+      const spell = toCharacterSpell(saved);
+      if (spellAlreadyOnSheet(spell)) {
+        note = 'Spell ini sudah ada di lembar karakter.';
+      } else {
+        note = 'Spell juga ditambahkan ke lembar karakter ini.';
+        void onChange((previous) => ({ ...previous, spells: { ...previous.spells, items: [...previous.spells.items, spell] } }));
+      }
+    }
+    // A real pop-up instead of the small toast, so the save is hard to miss.
+    setAkashicNotice({
+      message: editing ? 'Perubahan spell disimpan pada Akashic Record.' : 'Spell disimpan pada Akashic Record.',
+      spellName: saved.name,
+      version: saved.version,
+      note,
+    });
+  }
+
+  async function removeHomebrewSpell(entry: SpellLibraryEntry): Promise<void> {
+    await deleteHomebrewSpell(entry.id);
+    setLibraryVersion((version) => version + 1);
+    notify(`${entry.name} deleted from the Akashic Record.`);
   }
 
   function deleteItemFromManager(kind: ItemKind, id: string) {
@@ -999,6 +1071,8 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
               onOpen={openDrawer}
               onManage={openManager}
               onChange={onChange}
+              onOpenSpellLibrary={() => setLibraryOpen(true)}
+              onCreateHomebrewSpell={() => setForge({ entry: null })}
             />
           </div>
         </div>
@@ -1084,6 +1158,37 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
           isNew={itemEditor.isNew}
           onClose={() => setItemEditor(null)}
           onSave={(item) => saveItem(itemEditor.kind, itemEditor.index, item)}
+        />
+      ) : null}
+
+      {!readOnly && libraryOpen ? (
+        <SpellLibraryModal
+          character={character}
+          refreshKey={libraryVersion}
+          onClose={() => setLibraryOpen(false)}
+          onAdd={addSpellFromLibrary}
+          onEdit={(entry) => setForge({ entry })}
+          onDelete={removeHomebrewSpell}
+          onCreate={() => setForge({ entry: null })}
+        />
+      ) : null}
+
+      {!readOnly && forge ? (
+        <HomebrewSpellModal
+          initial={forge.entry}
+          defaultClass={characterClasses(character.spells.className || character.class_line)[0]}
+          onClose={() => setForge(null)}
+          onSave={saveHomebrewSpell}
+        />
+      ) : null}
+
+      {!readOnly && akashicNotice ? (
+        <AkashicNoticeModal
+          message={akashicNotice.message}
+          spellName={akashicNotice.spellName}
+          version={akashicNotice.version}
+          note={akashicNotice.note}
+          onClose={() => setAkashicNotice(null)}
         />
       ) : null}
 

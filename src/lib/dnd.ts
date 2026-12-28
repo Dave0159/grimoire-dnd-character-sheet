@@ -15,6 +15,7 @@ import type {
   Spell,
   SpellSection,
 } from './types';
+import { normalizeConditionEffectList, normalizeModifierList, normalizeScalingList } from './spell-library';
 
 export const ABILITIES: { key: AbilityKey; label: string }[] = [
   { key: 'str', label: 'Strength' },
@@ -478,7 +479,7 @@ function normalizeSpell(input: unknown): Spell | null {
   const name = String(input.name ?? '').trim();
   if (!name) return null;
   const numOrNull = (v: unknown) => (v === null || v === undefined || v === '' ? null : asInt(v, 0));
-  return {
+  const base: Spell = {
     id: String(input.id ?? uid()),
     name,
     level: clamp(asInt(input.level, 0), 0, 9),
@@ -499,6 +500,15 @@ function normalizeSpell(input: unknown): Spell | null {
     tags: stringArray(input.tags),
     freeCast: Boolean(input.freeCast),
   };
+  // Library / homebrew metadata is optional so older saved sheets stay valid.
+  if (input.homebrew) base.homebrew = true;
+  if (input.version) base.version = String(input.version);
+  if (Array.isArray(input.classes)) base.classes = stringArray(input.classes);
+  if (Array.isArray(input.modifiers)) base.modifiers = normalizeModifierList(input.modifiers);
+  if (Array.isArray(input.higherLevels)) base.higherLevels = normalizeScalingList(input.higherLevels);
+  if (Array.isArray(input.spellConditions)) base.spellConditions = normalizeConditionEffectList(input.spellConditions);
+  if (input.libraryId) base.libraryId = String(input.libraryId);
+  return base;
 }
 
 function normalizeInventoryItem(input: unknown): InventoryItem | null {

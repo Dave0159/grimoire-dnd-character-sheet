@@ -8,4 +8,8 @@ export interface TabProps {
   onOpen: (kind: DrawerKind, id: string) => void;
   onManage: (kind: ItemKind) => void;
   onChange: (updater: (previous: Character) => Character, successMessage?: string) => void;
+  /** Spells tab only: open the shared spell library (PHB + homebrew). */
+  onOpenSpellLibrary?: () => void;
+  /** Spells tab only: open the homebrew spell form. */
+  onCreateHomebrewSpell?: () => void;
 }

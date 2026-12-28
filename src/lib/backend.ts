@@ -10,7 +10,8 @@ import {
   sanitizeHp,
   uid,
 } from './dnd';
-import type { Character, HpUpdate } from './types';
+import { libraryId, normalizeLibraryEntry, normalizeLibraryList } from './spell-library';
+import type { Character, HpUpdate, SpellLibraryEntry } from './types';
 
 export interface AppUser {
   id: string;
@@ -25,6 +26,7 @@ export interface AuthResult {
 
 const DEMO_USER_KEY = 'grimoire.demo.user.v1';
 const DEMO_CHARS_KEY = 'grimoire.demo.characters.v1';
+const DEMO_SPELLS_KEY = 'grimoire.demo.spells.v1';
 const DEMO_OWNER_ID = 'demo-owner';
 
 export function isDemoMode(): boolean {
@@ -48,6 +50,8 @@ function friendlyDbError(message: string): string {
   if (/row-level security/i.test(message)) return 'You do not have permission to change this character.';
   if (/failed to fetch|networkerror|load failed/i.test(message)) return 'Could not reach Supabase. Check your connection and project settings.';
   if (/relation .*characters.* does not exist/i.test(message)) return 'The characters table is missing. Run supabase/schema.sql in the Supabase SQL editor.';
+  if (/relation .*spell_library.* does not exist|could not find the table .*spell_library/i.test(message))
+    return 'The spell_library table is missing. Run supabase/schema.sql and supabase/seed-spells.sql in the Supabase SQL editor.';
   return message;
 }
 
@@ -372,6 +376,180 @@ export async function setShare(
     .single();
   if (error) throw new Error(friendlyDbError(error.message));
   return data as { share_enabled: boolean; share_token: string };
+}
+
+// ---------------------------------------------------------------------------
+// Shared spell library (built-in PHB 2024 list + homebrew spells in the database)
+// ---------------------------------------------------------------------------
+
+function demoReadSpells(): SpellLibraryEntry[] {
+  if (!isBrowser()) return [];
+  try {
+    const raw = window.localStorage.getItem(DEMO_SPELLS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return normalizeLibraryList(parsed).map((entry) => ({ ...entry, owner_id: entry.owner_id ?? DEMO_OWNER_ID }));
+  } catch {
+    return [];
+  }
+}
+
+function demoWriteSpells(spells: SpellLibraryEntry[]): void {
+  window.localStorage.setItem(DEMO_SPELLS_KEY, JSON.stringify(spells));
+}
+
+async function builtinSpellLibrary(): Promise<SpellLibraryEntry[]> {
+  // Loaded on demand so the PHB list stays out of the first page bundle.
+  const data = (await import('../data/phb-spells.json')).default as unknown;
+  return normalizeLibraryList(data);
+}
+
+function spellRowToEntry(row: Record<string, unknown>): SpellLibraryEntry | null {
+  const data = row.data && typeof row.data === 'object' ? (row.data as Record<string, unknown>) : {};
+  return normalizeLibraryEntry({
+    ...data,
+    id: row.id,
+    seed_key: row.seed_key,
+    name: row.name,
+    level: row.level,
+    school: row.school,
+    classes: row.classes,
+    homebrew: row.homebrew,
+    owner_id: row.owner_id,
+    source: row.source,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  });
+}
+
+/** All spells available to a character: homebrew from every user plus the PHB 2024 list. */
+export async function listSpellLibrary(): Promise<SpellLibraryEntry[]> {
+  const builtin = await builtinSpellLibrary();
+  if (isDemoMode()) {
+    const local = demoReadSpells();
+    const localSeeds = new Set(local.map((entry) => entry.seedKey).filter(Boolean));
+    return [...local, ...builtin.filter((entry) => !entry.seedKey || !localSeeds.has(entry.seedKey))];
+  }
+  const supabase = getSupabaseBrowser()!;
+  const { data, error } = await supabase.from('spell_library').select('*').order('name');
+  if (error) {
+    // Without the table (or offline) the built-in PHB list still works. Saving homebrew reports the missing table.
+    return builtin;
+  }
+  const bySeed = new Map<string, SpellLibraryEntry>();
+  const custom: SpellLibraryEntry[] = [];
+  for (const row of data ?? []) {
+    const entry = spellRowToEntry(row as Record<string, unknown>);
+    if (!entry) continue;
+    if (entry.seedKey) bySeed.set(entry.seedKey, entry);
+    else custom.push(entry);
+  }
+  return [
+    ...custom,
+    ...builtin.map((entry) => (entry.seedKey && bySeed.has(entry.seedKey) ? bySeed.get(entry.seedKey)! : entry)),
+  ];
+}
+
+/** Save a new homebrew spell to the shared library. Other users can then browse and add it. */
+export async function createHomebrewSpell(input: SpellLibraryEntry): Promise<SpellLibraryEntry> {
+  const now = new Date().toISOString();
+  let owner = DEMO_OWNER_ID;
+  if (!isDemoMode()) {
+    const user = await getCurrentUser();
+    if (!user) throw new Error('You must sign in to share a homebrew spell.');
+    owner = user.id;
+  }
+  const entry = normalizeLibraryEntry({
+    ...input,
+    id: libraryId(),
+    seedKey: null,
+    homebrew: true,
+    source: 'Homebrew',
+    owner_id: owner,
+    created_at: now,
+    updated_at: now,
+  });
+  if (!entry) throw new Error('Spell name is required.');
+  if (isDemoMode()) {
+    demoWriteSpells([entry, ...demoReadSpells()]);
+    return entry;
+  }
+  const supabase = getSupabaseBrowser()!;
+  const { data, error } = await supabase
+    .from('spell_library')
+    .insert({
+      id: entry.id,
+      seed_key: null,
+      name: entry.name,
+      level: entry.level,
+      school: entry.school,
+      classes: entry.classes,
+      homebrew: true,
+      owner_id: owner,
+      source: entry.source,
+      data: entry,
+    })
+    .select('*')
+    .single();
+  if (error) throw new Error(friendlyDbError(error.message));
+  return spellRowToEntry(data as Record<string, unknown>) ?? entry;
+}
+
+/** Edit one of your own homebrew spells. The database policy blocks edits to other users' rows. */
+export async function updateHomebrewSpell(input: SpellLibraryEntry): Promise<SpellLibraryEntry> {
+  const user = isDemoMode() ? { id: DEMO_OWNER_ID } : await getCurrentUser();
+  if (!user) throw new Error('You must sign in to edit a homebrew spell.');
+  const now = new Date().toISOString();
+  const entry = normalizeLibraryEntry({
+    ...input,
+    seedKey: null,
+    homebrew: true,
+    source: 'Homebrew',
+    owner_id: user.id,
+    updated_at: now,
+  });
+  if (!entry) throw new Error('Spell name is required.');
+  if (isDemoMode()) {
+    let saved: SpellLibraryEntry | null = null;
+    demoWriteSpells(
+      demoReadSpells().map((existing) => {
+        if (existing.id !== entry.id) return existing;
+        saved = { ...entry, created_at: existing.created_at };
+        return saved;
+      }),
+    );
+    if (!saved) throw new Error('You can only edit your own homebrew spells.');
+    return saved;
+  }
+  const supabase = getSupabaseBrowser()!;
+  const { data, error } = await supabase
+    .from('spell_library')
+    .update({
+      name: entry.name,
+      level: entry.level,
+      school: entry.school,
+      classes: entry.classes,
+      source: entry.source,
+      data: entry,
+      updated_at: now,
+    })
+    .eq('id', entry.id)
+    .select('*')
+    .maybeSingle();
+  if (error) throw new Error(friendlyDbError(error.message));
+  if (!data) throw new Error('You can only edit your own homebrew spells.');
+  return spellRowToEntry(data as Record<string, unknown>) ?? entry;
+}
+
+/** Delete one of your own homebrew spells. Spells already added to sheets are not touched. */
+export async function deleteHomebrewSpell(id: string): Promise<void> {
+  if (!id) return;
+  if (isDemoMode()) {
+    demoWriteSpells(demoReadSpells().filter((entry) => entry.id !== id));
+    return;
+  }
+  const supabase = getSupabaseBrowser()!;
+  const { error } = await supabase.from('spell_library').delete().eq('id', id);
+  if (error) throw new Error(friendlyDbError(error.message));
 }
 
 // ---------------------------------------------------------------------------

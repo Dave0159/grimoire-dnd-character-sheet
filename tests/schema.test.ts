@@ -13,9 +13,30 @@ test('schema enables RLS and gives owners full access only to their own rows', (
   assert.match(sql, /alter table public\.characters enable row level security/i);
   assert.match(sql, /create policy "Owners manage own characters"/i);
   assert.match(sql, /for all\s+to authenticated\s+using \(auth\.uid\(\) = owner_id\)\s+with check \(auth\.uid\(\) = owner_id\)/i);
-  assert.equal((sql.match(/create policy/gi) ?? []).length, 1, 'only the owner policy should exist');
-  const policy = sql.slice(sql.indexOf('create policy'), sql.indexOf('-- Public share RPCs'));
-  assert.doesNotMatch(policy, /to anon/i);
+  const charactersPolicy = sql.slice(sql.indexOf('create policy "Owners manage own characters"'), sql.indexOf('-- Shared spell library'));
+  assert.ok(charactersPolicy.length > 0, 'the characters owner policy should be present');
+  assert.equal((charactersPolicy.match(/create policy/gi) ?? []).length, 1, 'only the owner policy should exist on public.characters');
+  assert.doesNotMatch(charactersPolicy, /to anon/i);
+});
+
+test('spell library is readable by everyone, writable only as homebrew by its owner, and seeds stay locked', () => {
+  assert.match(sql, /create table if not exists public\.spell_library/i);
+  assert.match(sql, /alter table public\.spell_library enable row level security/i);
+  assert.match(sql, /grant select on table public\.spell_library to anon, authenticated;/i);
+  assert.match(sql, /grant insert, update, delete on table public\.spell_library to authenticated;/i);
+  assert.doesNotMatch(sql, /grant [^;]*insert[^;]* on table public\.spell_library to anon/i);
+  for (const policy of ['Users add their own homebrew spells', 'Users edit their own homebrew spells', 'Users delete their own homebrew spells']) {
+    const start = sql.indexOf(`create policy "${policy}"`);
+    assert.ok(start >= 0, `${policy} should exist`);
+    const body = sql.slice(start, sql.indexOf(';', start));
+    assert.match(body, /to authenticated/i);
+    assert.match(body, /auth\.uid\(\) = owner_id/i);
+    assert.match(body, /homebrew = true/i);
+    assert.match(body, /seed_key is null/i);
+  }
+  const selectStart = sql.indexOf('create policy "Anyone can read the shared spell library"');
+  const selectPolicy = sql.slice(selectStart, sql.indexOf(';', selectStart));
+  assert.match(selectPolicy, /for select\s+to anon, authenticated\s+using \(true\)/i);
 });
 
 test('anonymous visitors have no direct table privileges', () => {

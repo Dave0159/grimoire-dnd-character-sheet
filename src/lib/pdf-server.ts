@@ -1,7 +1,21 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { mapAcroFields, mapPdfText, mapShardText, type AcroField } from './pdf';
-import type { ImportResult } from './types';
+import { enrichImportedSpells, normalizeLibraryList } from './spell-library';
+import phbSpellsJson from '../data/phb-spells.json';
+import type { ImportResult, SpellLibraryEntry } from './types';
+
+/** PHB 2024 spell list bundled with the app, so PDF imports work before the database is seeded. */
+const BUILTIN_SPELLS: SpellLibraryEntry[] = normalizeLibraryList(phbSpellsJson);
+
+/** Fill empty spell fields from the library. Parsed PDF values always win. */
+function withLibrarySpells(result: ImportResult, library: SpellLibraryEntry[]): ImportResult {
+  const full = [...library, ...BUILTIN_SPELLS];
+  if (!result.draft.spells.items.length || full.length === 0) return result;
+  const { spells, matched } = enrichImportedSpells(result.draft.spells.items, full);
+  if (matched > 0) result.draft.spells.items = spells;
+  return result;
+}
 
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
@@ -244,7 +258,7 @@ function readAcroFields(form: ReturnType<PDFDocument['getForm']>): AcroField[] {
  * Parse a PDF buffer. Interactive AcroForm fields win; if none are filled,
  * fall back to raw text extraction for flattened sheets.
  */
-export async function parsePdfBytes(bytes: Uint8Array): Promise<ImportResult> {
+export async function parsePdfBytes(bytes: Uint8Array, library: SpellLibraryEntry[] = []): Promise<ImportResult> {
   if (bytes.byteLength === 0) throw new Error('The PDF file is empty.');
   if (bytes.byteLength > MAX_PDF_BYTES) throw new Error('PDF is larger than 10 MB.');
 
@@ -269,7 +283,7 @@ export async function parsePdfBytes(bytes: Uint8Array): Promise<ImportResult> {
   const filled = fields.filter((f) => f.value.trim() !== '');
   if (filled.length > 0) {
     // Keep blank widgets too: empty proficiency checkboxes mean "not proficient".
-    return mapAcroFields(fields);
+    return withLibrarySpells(mapAcroFields(fields), library);
   }
 
   let text = '';
@@ -289,8 +303,8 @@ export async function parsePdfBytes(bytes: Uint8Array): Promise<ImportResult> {
   }
 
   if (/Shard\s+Tabletop/i.test(text) && /WEAPONS,\s*ARMOR\s*&\s*TOOLS/i.test(text)) {
-    return mapShardText(text);
+    return withLibrarySpells(mapShardText(text), library);
   }
 
-  return mapPdfText(text);
+  return withLibrarySpells(mapPdfText(text), library);
 }

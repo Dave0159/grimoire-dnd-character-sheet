@@ -28,6 +28,7 @@ import {
   FEATURE_CATEGORY_LABELS,
   INVENTORY_CATEGORY_LABELS,
 } from '@/lib/items';
+import { conditionEffectText, modifierText, scalingText } from '@/lib/spell-library';
 import { RulesText } from './SheetBits';
 
 interface Props {
@@ -266,6 +267,44 @@ export function DetailDrawer({
               This spell can be cast once without expending a spell slot. That use returns on a Long Rest, unless your table says otherwise.
             </p>
           </div>
+        ) : null}
+        {item.classes && item.classes.length > 0 ? (
+          <p className="text-[11px] font-medium leading-relaxed text-ink/45">Class(es): {item.classes.join(', ')}</p>
+        ) : null}
+        {item.homebrew && item.modifiers && item.modifiers.length > 0 ? (
+          <Block title="Modifiers">
+            <ul className="space-y-1.5">
+              {item.modifiers.map((modifier) => (
+                <li key={modifier.id} className="text-sm leading-relaxed text-ink/75">
+                  {modifierText(modifier)}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        ) : null}
+        {item.homebrew && item.higherLevels && item.higherLevels.length > 0 ? (
+          <Block title="At Higher Levels">
+            <ul className="space-y-1.5">
+              {item.higherLevels.map((scaling) => (
+                <li key={scaling.id} className="text-sm leading-relaxed text-ink/75">
+                  {scalingText(scaling, item.modifiers ?? [])}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        ) : null}
+        {item.homebrew && item.spellConditions && item.spellConditions.some((condition) => !condition.hide) ? (
+          <Block title="Conditions">
+            <ul className="space-y-1.5">
+              {item.spellConditions
+                .filter((condition) => !condition.hide)
+                .map((condition) => (
+                  <li key={condition.id} className="text-sm leading-relaxed text-ink/75">
+                    {conditionEffectText(condition)}
+                  </li>
+                ))}
+            </ul>
+          </Block>
         ) : null}
         {item.description ? (
           <Block title="Description">

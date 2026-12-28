@@ -1,6 +1,8 @@
 -- D&D 5e (2024) Digital Character Sheet — Supabase schema
--- Run this once in the Supabase SQL Editor for a new project.
--- It creates the owner-only table, RLS policies, and the two public share RPCs.
+-- Run this once in the Supabase SQL Editor for a new or existing project.
+-- It creates the owner-only character table, the shared spell library, RLS policies,
+-- and the two public share RPCs. After this file, run supabase/seed-spells.sql to add
+-- the PHB 2024 spell list.
 
 create extension if not exists pgcrypto;
 
@@ -79,6 +81,88 @@ create policy "Owners manage own characters"
   to authenticated
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
+
+-- ---------------------------------------------------------------------------
+-- Shared spell library: PHB 2024 seeds + user homebrew spells
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.spell_library (
+  id uuid primary key default gen_random_uuid(),
+  seed_key text unique,
+  name text not null,
+  level int not null default 0 check (level between 0 and 9),
+  school text not null default '',
+  classes text[] not null default '{}',
+  homebrew boolean not null default false,
+  owner_id uuid references auth.users(id) on delete cascade,
+  source text not null default 'Homebrew',
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint spell_library_seed_or_homebrew check (
+    (homebrew = true and seed_key is null and owner_id is not null)
+    or (homebrew = false and seed_key is not null and owner_id is null)
+  )
+);
+
+create index if not exists spell_library_name_idx on public.spell_library (lower(name));
+create index if not exists spell_library_classes_idx on public.spell_library using gin (classes);
+
+create or replace function public.touch_spell_library_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists spell_library_touch_updated_at on public.spell_library;
+create trigger spell_library_touch_updated_at
+  before update on public.spell_library
+  for each row execute function public.touch_spell_library_updated_at();
+
+alter table public.spell_library enable row level security;
+
+-- Everyone (including signed-out visitors and the PDF import API) can read the library.
+-- Only signed-in users can write, and only their own homebrew rows.
+revoke all on table public.spell_library from public;
+revoke all on table public.spell_library from anon;
+grant select on table public.spell_library to anon, authenticated;
+grant insert, update, delete on table public.spell_library to authenticated;
+
+drop policy if exists "Anyone can read the shared spell library" on public.spell_library;
+create policy "Anyone can read the shared spell library"
+  on public.spell_library
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Users add their own homebrew spells" on public.spell_library;
+create policy "Users add their own homebrew spells"
+  on public.spell_library
+  for insert
+  to authenticated
+  with check (auth.uid() = owner_id and homebrew = true and seed_key is null);
+
+drop policy if exists "Users edit their own homebrew spells" on public.spell_library;
+create policy "Users edit their own homebrew spells"
+  on public.spell_library
+  for update
+  to authenticated
+  using (auth.uid() = owner_id and homebrew = true and seed_key is null)
+  with check (auth.uid() = owner_id and homebrew = true and seed_key is null);
+
+drop policy if exists "Users delete their own homebrew spells" on public.spell_library;
+create policy "Users delete their own homebrew spells"
+  on public.spell_library
+  for delete
+  to authenticated
+  using (auth.uid() = owner_id and homebrew = true and seed_key is null);
+
+revoke all on function public.touch_spell_library_updated_at() from public;
 
 -- ---------------------------------------------------------------------------
 -- Public share RPCs (SECURITY DEFINER)

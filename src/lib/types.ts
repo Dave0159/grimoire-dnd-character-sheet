@@ -117,6 +117,82 @@ export interface ActionItem {
   custom?: { pactWeapon?: boolean };
 }
 
+export interface SpellComponentFlags {
+  v: boolean;
+  s: boolean;
+  m: boolean;
+}
+
+export interface SpellModifier {
+  id: string;
+  type: string;
+  subtype: string;
+  diceCount: number;
+  dieType: string;
+  fixedValue: number;
+  usePrimaryStat: boolean;
+  durationValue: number;
+  durationUnit: string;
+  details: string;
+}
+
+export interface SpellScaling {
+  id: string;
+  scalingLevelValue: number;
+  modifierId: string;
+  scaleEffect: string;
+  diceCount: number;
+  dieType: string;
+  fixedValue: number;
+  details: string;
+}
+
+export type SpellConditionMode = 'apply' | 'remove' | 'suppress';
+
+export interface SpellConditionEffect {
+  id: string;
+  hide: boolean;
+  effect: SpellConditionMode;
+  condition: string;
+  durationValue: number;
+  durationUnit: string;
+  details: string;
+}
+
+/** One entry in the shared spell library: a seeded PHB spell or a user's homebrew spell. */
+export interface SpellLibraryEntry {
+  id: string;
+  seedKey?: string | null;
+  name: string;
+  version: string;
+  level: number;
+  school: string;
+  castingTimeValue: number;
+  castingTimeUnit: string;
+  reactionDescription: string;
+  components: SpellComponentFlags;
+  materialDescription: string;
+  rangeType: string;
+  rangeDistance: number;
+  durationType: string;
+  durationValue: number;
+  durationUnit: string;
+  description: string;
+  ritual: boolean;
+  higherLevelScaling: boolean;
+  higherLevelScalingType: string;
+  classes: string[];
+  modifiers: SpellModifier[];
+  higherLevels: SpellScaling[];
+  conditions: SpellConditionEffect[];
+  homebrew: boolean;
+  source: string;
+  roll?: 'attack' | 'save' | null;
+  owner_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Spell {
   id: string;
   name: string;
@@ -137,6 +213,14 @@ export interface Spell {
   source: string;
   tags: string[];
   freeCast: boolean;
+  /** Homebrew / library metadata. Optional so old saved sheets stay valid. */
+  homebrew?: boolean;
+  version?: string;
+  classes?: string[];
+  modifiers?: SpellModifier[];
+  higherLevels?: SpellScaling[];
+  spellConditions?: SpellConditionEffect[];
+  libraryId?: string;
 }
 
 export interface SpellSlot {
