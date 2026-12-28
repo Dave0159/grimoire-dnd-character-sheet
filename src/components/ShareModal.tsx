@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Link2, LoaderCircle, RefreshCw, X } from 'lucide-react';
 import { isDemoMode, setShare } from '@/lib/backend';
+import { siteUrl } from '@/lib/supabase';
 
 interface Props {
   character: { id: string; name: string; share_token: string; share_enabled: boolean };
@@ -36,7 +37,8 @@ export function ShareModal({ character, onClose, onUpdated, onToast }: Props) {
     };
   }, [onClose]);
 
-  const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/share/${token}` : '';
+  // Prefer NEXT_PUBLIC_SITE_URL so links copied from a preview URL still point at the public site.
+  const shareUrl = typeof window !== 'undefined' ? `${siteUrl()}/share/${token}` : '';
 
   async function apply(nextEnabled: boolean, regenerate: boolean) {
     setBusy(regenerate ? 'regenerate' : nextEnabled ? 'enable' : 'revoke');
