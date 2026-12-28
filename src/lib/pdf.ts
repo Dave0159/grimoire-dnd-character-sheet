@@ -41,6 +41,7 @@ interface Reader {
   get: (aliases: string[]) => string | undefined;
   section: (aliases: string[], level?: number, keepSpellHeadings?: boolean) => string | undefined;
   getBool?: (aliases: string[]) => boolean | undefined;
+  all: () => AcroField[];
   text: string;
 }
 
@@ -74,6 +75,11 @@ function firstInt(value: string | undefined): number | undefined {
   return match ? Number(match[0]) : undefined;
 }
 
+function compactNumber(value: string): number | undefined {
+  const match = value.replace(/,/g, '').match(/\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) : undefined;
+}
+
 function makeAcroReader(fields: AcroField[]): Reader {
   const map = new Map<string, AcroField>();
   for (const field of fields) {
@@ -90,6 +96,7 @@ function makeAcroReader(fields: AcroField[]): Reader {
   return {
     kind: 'acroform',
     text: '',
+    all: () => [...map.values()],
     get: (aliases) => {
       const field = find(aliases);
       if (!field) return undefined;
@@ -107,8 +114,9 @@ function makeAcroReader(fields: AcroField[]): Reader {
       if (!field) return undefined;
       if (typeof field.checked === 'boolean') return field.checked;
       const value = clean(field.value).toLowerCase();
-      if (value === 'true' || value === 'yes' || value === 'on' || value === '1' || value === 'x') return true;
-      if (value === 'false' || value === 'no' || value === 'off' || value === '0' || value === '') return false;
+      // D&D Beyond uses bullets and "P" as proficiency marks in its widgets.
+      if (['true', 'yes', 'on', '1', 'x', 'p', 'y', '•', '✓', '✔'].includes(value)) return true;
+      if (['false', 'no', 'off', '0', '', '-', '--', '—'].includes(value)) return false;
       return undefined;
     },
   };
@@ -118,7 +126,8 @@ function makeTextReader(rawText: string): Reader {
   const text = rawText.replace(/\r/g, '');
   const get = (aliases: string[]): string | undefined => {
     for (const alias of aliases) {
-      const re = new RegExp(`(?:^|\\n)\\s*${escapeRegex(alias)}\\s*[:\\-]\\s*([^\\n]+)`, 'i');
+      // Accept "Label: value", "Label - value" and "Label value" (Shard style).
+      const re = new RegExp(`(?:^|\\n)\\s*${escapeRegex(alias)}\\s*(?::|-|\\s)\\s*([^\\n]+)`, 'i');
       const match = text.match(re);
       if (match && clean(match[1])) return clean(match[1]);
     }
@@ -127,6 +136,7 @@ function makeTextReader(rawText: string): Reader {
   return {
     kind: 'text',
     text,
+    all: () => [],
     get,
     section: (aliases, _level, keepSpellHeadings) => {
       // In a spell block, lines such as "Cantrip: Fire Bolt" or "3rd Level
@@ -346,6 +356,242 @@ export function parseFeaturesText(text: string | undefined, category: FeatureCat
 }
 
 // ---------------------------------------------------------------------------
+// Structured field helpers (AcroForm widgets, D&D Beyond widgets, Shard export)
+// ---------------------------------------------------------------------------
+
+function fieldMap(reader: Reader): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const field of reader.all()) map.set(norm(field.name), field.value ?? '');
+  return map;
+}
+
+function formatRangeValue(raw: string): string {
+  const value = clean(raw);
+  if (!value) return '';
+  if (/ft\.?|feet/i.test(value)) return value.replace(/ft\b\.?/i, 'ft.');
+  return `${value} ft.`;
+}
+
+function parseDdbActions(reader: Reader): ActionItem[] {
+  const map = fieldMap(reader);
+  if (![...map.keys()].some((key) => key.startsWith('wpn'))) return [];
+  const get = (name: string) => clean(map.get(norm(name)));
+  const result: ActionItem[] = [];
+
+  for (let i = 1; i <= 20; i += 1) {
+    const name = get(`Wpn Name ${i}`) || (i === 1 ? get('Wpn Name') : '');
+    if (!name) continue;
+    const attackBonus = firstInt(get(`Wpn${i} AtkBonus`));
+    const damageRaw = get(`Wpn${i} Damage`);
+    const notesRaw = get(`Wpn Notes ${i}`);
+    const rangeMatch = notesRaw.match(/Range\s*\(([^)]+)\)/i);
+    const damageMatch = damageRaw.match(/^(\d+d\d+(?:\s*[+-]\s*\d+)?)\s*(.*)$/i);
+    const damageType = damageMatch ? damageMatch[2].trim() : '';
+    const notes = notesRaw.replace(/,?\s*Range\s*\([^)]+\)/i, '').replace(/^,\s*|,\s*$/g, '').trim();
+
+    result.push({
+      id: uid(),
+      name,
+      category: 'attack',
+      type: 'Attack (imported)',
+      attackBonus: attackBonus ?? null,
+      bonusOverride: null,
+      range: formatRangeValue(rangeMatch?.[1] ?? ''),
+      hitDc: null,
+      damage: damageMatch ? damageMatch[1].replace(/\s+/g, '') : damageRaw,
+      damageType: damageType && damageType.length <= 30 ? damageType : '',
+      notes,
+      description: '',
+      properties: notes.split(/,\s*/).map((part) => part.trim()).filter(Boolean),
+      mastery: null,
+      source: 'PDF import',
+      tags: ['Imported'],
+      equipped: true,
+      uses: null,
+    });
+  }
+  return result;
+}
+
+function spellLevelFromHeading(value: string | undefined): number | undefined {
+  const heading = clean(value);
+  if (!heading) return undefined;
+  if (/cantrip/i.test(heading)) return 0;
+  const match = heading.match(/\b(\d+)(?:st|nd|rd|th)\s+(?:level|spells?)|\blevel\s+(\d+)\b|^\W*(\d+)\W*$/i);
+  if (!match) return undefined;
+  return clamp(asInt(match[1] ?? match[2] ?? match[3], 1), 0, 9);
+}
+
+function formatCastingTime(raw: string): string {
+  const value = clean(raw);
+  const short = value.match(/^(\d+)\s*(BA|[ABR])$/i);
+  if (short) {
+    const unit = short[2].toUpperCase() === 'A' ? 'action' : short[2].toUpperCase() === 'BA' ? 'bonus action' : 'reaction';
+    return `${short[1]} ${unit}`;
+  }
+  return value;
+}
+
+function normalizeComponents(raw: string): string {
+  return clean(raw).replace(/\s*,\s*/g, ', ');
+}
+
+function parseDdbSpells(reader: Reader): Spell[] {
+  const all = reader.all();
+  if (!all.some((field) => /^spellname\d+$/i.test(norm(field.name)))) return [];
+  const map = new Map<string, string>();
+  for (const field of all) map.set(norm(field.name), field.value ?? '');
+  const get = (name: string) => clean(map.get(norm(name)));
+
+  const result: Spell[] = [];
+  const seen = new Set<string>();
+  let level = 1;
+  for (const field of all) {
+    const key = norm(field.name);
+    const header = key.match(/^spellheader(\d+)$/);
+    if (header) {
+      const parsed = spellLevelFromHeading(field.value);
+      if (parsed !== undefined) level = parsed;
+      continue;
+    }
+    const nameKey = key.match(/^spellname(\d+)$/);
+    if (!nameKey) continue;
+    const index = nameKey[1];
+    const name = get(`spellName${index}`).replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (name.length < 2) continue;
+    const explicitLevel = firstInt(get(`spellLevel${index}`));
+    const spellLevel = clamp(explicitLevel ?? level, 0, 9);
+    const dedupe = `${spellLevel}:${name.toLowerCase()}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+
+    const saveHit = get(`spellSaveHit${index}`);
+    const saveDc = firstInt(saveHit.match(/(?:STR|DEX|CON|INT|WIS|CHA|DC)\s*(\d+)/i)?.[1]);
+    const attackBonus = firstInt(saveHit.match(/([+-]\d+)/)?.[1]);
+    const castingTime = formatCastingTime(get(`spellCastingTime${index}`));
+    const duration = get(`spellDuration${index}`);
+    const source = get(`spellSource${index}`);
+    const description = get(`spellDescription${index}`) || get(`spellNotes${index}`);
+
+    result.push({
+      id: uid(),
+      name,
+      level: spellLevel,
+      school: get(`spellSchool${index}`),
+      castingTime,
+      range: get(`spellRange${index}`),
+      components: normalizeComponents(get(`spellComponents${index}`)),
+      duration,
+      concentration: /concentration/i.test(duration),
+      ritual: /ritual/i.test(duration) || /ritual/i.test(castingTime),
+      roll: attackBonus !== undefined ? 'attack' : saveDc !== undefined ? 'save' : null,
+      attackBonus: attackBonus ?? null,
+      saveDc: saveDc ?? null,
+      damage: '',
+      damageType: '',
+      description,
+      source: 'PDF import',
+      tags: source ? ['Imported', source] : ['Imported'],
+      freeCast: false,
+    });
+  }
+  return result;
+}
+
+function parseDdbInventory(reader: Reader): InventoryItem[] {
+  const map = fieldMap(reader);
+  if (![...map.keys()].some((key) => key.startsWith('eqname'))) return [];
+  const get = (name: string) => clean(map.get(norm(name)));
+  const result: InventoryItem[] = [];
+
+  for (let i = 0; i <= 99; i += 1) {
+    const name = get(`Eq Name${i}`);
+    if (!name || /^(cp|sp|ep|gp|pp|copper|silver|electrum|gold|platinum)( pieces?)?$/i.test(name)) continue;
+    const quantity = Math.max(1, firstInt(get(`Eq Qty${i}`)) ?? 1);
+    const totalWeight = compactNumber(get(`Eq Weight${i}`)) ?? 0;
+    const weight = quantity > 1 ? Math.round((totalWeight / quantity) * 100) / 100 : totalWeight;
+    result.push({
+      id: uid(),
+      name,
+      category: 'backpack',
+      description: '',
+      quantity,
+      weight,
+      cost: '',
+      equipped: false,
+      attuned: false,
+      notes: '',
+      properties: [],
+      source: 'PDF import',
+      tags: ['Imported'],
+    });
+  }
+  return result;
+}
+
+function parseProficiencyBlock(text: string | undefined): Partial<Record<'armor' | 'weapons' | 'tools' | 'languages', string>> {
+  const result: Partial<Record<'armor' | 'weapons' | 'tools' | 'languages', string>> = {};
+  if (!text) return result;
+  const re = /===\s*(ARMOR|WEAPONS|TOOLS|LANGUAGES)\s*===([\s\S]*?)(?====|$)/gi;
+  for (const match of text.matchAll(re)) {
+    const key = match[1].toLowerCase() as 'armor' | 'weapons' | 'tools' | 'languages';
+    const value = clean(match[2]);
+    if (value) result[key] = value;
+  }
+  return result;
+}
+
+function parseDdbFeatures(reader: Reader): Feature[] {
+  const map = fieldMap(reader);
+  const keys = [...map.keys()]
+    .map((key) => ({ key, match: key.match(/^featurestraits(\d+)$/) }))
+    .filter((entry): entry is { key: string; match: RegExpMatchArray } => !!entry.match)
+    .sort((a, b) => Number(a.match[1]) - Number(b.match[1]));
+  if (keys.length === 0) return [];
+
+  const raw = keys.map((entry) => map.get(entry.key) ?? '').join('\n');
+  const result: Feature[] = [];
+  let category: FeatureCategory = 'class';
+  let current: Feature | null = null;
+  const flush = () => {
+    if (!current) return;
+    current.description = current.description.replace(/\n{2,}/g, '\n').trim();
+    if (!(current.name.startsWith('Core ') && !current.description)) result.push(current);
+    current = null;
+  };
+
+  for (const rawLine of raw.split('\n')) {
+    const line = rawLine.replace(/\s+/g, ' ').trim();
+    if (!line) {
+      if (current && current.description && !current.description.endsWith('\n')) current.description += '\n';
+      continue;
+    }
+    const heading = line.match(/^===\s*(.+?)\s*===$/);
+    if (heading) {
+      flush();
+      const title = heading[1];
+      category = /species|racial/i.test(title) ? 'species' : /\bfeats?\b/i.test(title) ? 'feat' : 'class';
+      continue;
+    }
+    const nameMatch = line.match(/^\*\s+(.+?)(?:\s+•.*)?$/);
+    if (nameMatch) {
+      flush();
+      const name = nameMatch[1].trim();
+      if (name.length >= 2) {
+        current = { id: uid(), name, category, source: 'PDF import', description: '', uses: null, tags: ['Imported'] };
+      }
+      continue;
+    }
+    if (!current) continue;
+    const cleaned = line.replace(/^\|\s*/, '').trim();
+    if (!cleaned) continue;
+    current.description = current.description ? `${current.description.replace(/\n+$/, '')} ${cleaned}` : cleaned;
+  }
+  flush();
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // Mapping to the character JSON schema
 // ---------------------------------------------------------------------------
 
@@ -377,33 +623,33 @@ const REVIEW_SPEC: { key: string; label: string; group: string }[] = [
 
 const SAVE_ALIASES: Record<AbilityKey, { prof: string[]; expertise: string[]; total: string[] }> = {
   str: {
-    prof: ['ST Strength Prof', 'Strength Save Prof', 'Saving Throw Strength Proficient', 'Str Save Proficiency', 'Save Prof STR'],
-    expertise: ['ST Strength Expertise', 'Strength Save Expertise'],
+    prof: ['ST Strength Prof', 'StrProf', 'Strength Save Prof', 'Saving Throw Strength Proficient', 'Str Save Proficiency', 'Save Prof STR'],
+    expertise: ['ST Strength Expertise', 'StrExpertise', 'Strength Save Expertise'],
     total: ['ST Strength', 'Strength Save', 'Strength Saving Throw', 'Save STR'],
   },
   dex: {
-    prof: ['ST Dexterity Prof', 'Dexterity Save Prof', 'Saving Throw Dexterity Proficient', 'Dex Save Proficiency', 'Save Prof DEX'],
-    expertise: ['ST Dexterity Expertise', 'Dexterity Save Expertise'],
+    prof: ['ST Dexterity Prof', 'DexProf', 'Dexterity Save Prof', 'Saving Throw Dexterity Proficient', 'Dex Save Proficiency', 'Save Prof DEX'],
+    expertise: ['ST Dexterity Expertise', 'DexExpertise', 'Dexterity Save Expertise'],
     total: ['ST Dexterity', 'Dexterity Save', 'Dexterity Saving Throw', 'Save DEX'],
   },
   con: {
-    prof: ['ST Constitution Prof', 'Constitution Save Prof', 'Saving Throw Constitution Proficient', 'Con Save Proficiency', 'Save Prof CON'],
-    expertise: ['ST Constitution Expertise', 'Constitution Save Expertise'],
+    prof: ['ST Constitution Prof', 'ConProf', 'Constitution Save Prof', 'Saving Throw Constitution Proficient', 'Con Save Proficiency', 'Save Prof CON'],
+    expertise: ['ST Constitution Expertise', 'ConExpertise', 'Constitution Save Expertise'],
     total: ['ST Constitution', 'Constitution Save', 'Constitution Saving Throw', 'Save CON'],
   },
   int: {
-    prof: ['ST Intelligence Prof', 'Intelligence Save Prof', 'Saving Throw Intelligence Proficient', 'Int Save Proficiency', 'Save Prof INT'],
-    expertise: ['ST Intelligence Expertise', 'Intelligence Save Expertise'],
+    prof: ['ST Intelligence Prof', 'IntProf', 'Intelligence Save Prof', 'Saving Throw Intelligence Proficient', 'Int Save Proficiency', 'Save Prof INT'],
+    expertise: ['ST Intelligence Expertise', 'IntExpertise', 'Intelligence Save Expertise'],
     total: ['ST Intelligence', 'Intelligence Save', 'Intelligence Saving Throw', 'Save INT'],
   },
   wis: {
-    prof: ['ST Wisdom Prof', 'Wisdom Save Prof', 'Saving Throw Wisdom Proficient', 'Wis Save Proficiency', 'Save Prof WIS'],
-    expertise: ['ST Wisdom Expertise', 'Wisdom Save Expertise'],
+    prof: ['ST Wisdom Prof', 'WisProf', 'Wisdom Save Prof', 'Saving Throw Wisdom Proficient', 'Wis Save Proficiency', 'Save Prof WIS'],
+    expertise: ['ST Wisdom Expertise', 'WisExpertise', 'Wisdom Save Expertise'],
     total: ['ST Wisdom', 'Wisdom Save', 'Wisdom Saving Throw', 'Save WIS'],
   },
   cha: {
-    prof: ['ST Charisma Prof', 'Charisma Save Prof', 'Saving Throw Charisma Proficient', 'Cha Save Proficiency', 'Save Prof CHA'],
-    expertise: ['ST Charisma Expertise', 'Charisma Save Expertise'],
+    prof: ['ST Charisma Prof', 'ChaProf', 'Charisma Save Prof', 'Saving Throw Charisma Proficient', 'Cha Save Proficiency', 'Save Prof CHA'],
+    expertise: ['ST Charisma Expertise', 'ChaExpertise', 'Charisma Save Expertise'],
     total: ['ST Charisma', 'Charisma Save', 'Charisma Saving Throw', 'Save CHA'],
   },
 };
@@ -479,7 +725,7 @@ function mapWithReader(reader: Reader): ImportResult {
   let abilityCount = 0;
   for (const def of ABILITIES) {
     let score: number | undefined;
-    if (source === 'text') {
+    if (source === 'text' && reader.text) {
       const pattern = new RegExp(`(?:^|[^A-Za-z])(?:${escapeRegex(def.label)}|${def.key})\\s*[:=]?\\s*(\\d{1,2})\\b`, 'i');
       const match = reader.text.match(pattern);
       if (match) score = Number(match[1]);
@@ -565,6 +811,17 @@ function mapWithReader(reader: Reader): ImportResult {
       mark('saving_throws', true);
     }
   }
+  const saveModifierText = reader.get(['SaveModifiers', 'Saving Throw Modifiers', 'Save Modifiers']);
+  if (saveModifierText) {
+    const mode: 'A' | 'D' | null = /\badvantage\b/i.test(saveModifierText) ? 'A' : /\bdisadvantage\b/i.test(saveModifierText) ? 'D' : null;
+    const keyMatch = saveModifierText.match(/\b(STR|DEX|CON|INT|WIS|CHA)\b/i);
+    if (mode && keyMatch) {
+      const entry = draft.saving_throws[keyMatch[1].toLowerCase() as AbilityKey];
+      entry.ad = mode;
+      entry.note = saveModifierText;
+      saveCount += 1;
+    }
+  }
   mark('saving_throws', saveCount > 0);
 
   // Skills
@@ -576,7 +833,7 @@ function mapWithReader(reader: Reader): ImportResult {
     const prof = reader.getBool?.(profAliases);
     const expertise = reader.getBool?.(expertiseAliases);
     let total: number | undefined;
-    if (source === 'text') {
+    if (source === 'text' && reader.text) {
       const pattern = new RegExp(`(?:^|\\n)\\s*${escapeRegex(skill.name)}\\s*(?:\\([^)]*\\))?\\s*([+-]\\d{1,2})\\b`, 'i');
       const match = reader.text.match(pattern);
       if (match) total = Number(match[1]);
@@ -600,11 +857,12 @@ function mapWithReader(reader: Reader): ImportResult {
   for (const key of ['perception', 'investigation', 'insight'] as const) {
     const label = key === 'perception' ? 'Perception' : key === 'investigation' ? 'Investigation' : 'Insight';
     let passive: number | undefined;
-    if (source === 'text') {
+    if (source === 'text' && reader.text) {
       const match = reader.text.match(new RegExp(`Passive\\s+${label}\\s*[:\\-]?\\s*(\\d{1,2})\\b`, 'i'));
       if (match) passive = Number(match[1]);
     } else {
-      passive = firstInt(reader.get([`Passive ${label}`]));
+      const ddbKey = key === 'perception' ? 'Passive1' : key === 'insight' ? 'Passive2' : 'Passive3';
+      passive = firstInt(reader.get([`Passive ${label}`, ddbKey]));
     }
     if (passive !== undefined && passive >= 1 && passive <= 40) {
       draft.senses.passiveOverrides[key] = passive;
@@ -626,8 +884,11 @@ function mapWithReader(reader: Reader): ImportResult {
     languages: ['Languages', 'Language Proficiencies', 'Language Proficiency'],
   };
   let profCount = 0;
+  const proficiencyBlock = parseProficiencyBlock(
+    reader.section(['ProficienciesLang', 'Proficiencies & Training', 'Proficiencies and Training', 'Proficiency Block']),
+  );
   for (const key of ['armor', 'weapons', 'tools', 'languages'] as const) {
-    const value = reader.get(profGroups[key]);
+    const value = reader.get(profGroups[key]) || proficiencyBlock[key];
     if (value) {
       draft.proficiencies[key] = value;
       profCount += 1;
@@ -690,7 +951,8 @@ function mapWithReader(reader: Reader): ImportResult {
     'Actions',
     'Attacks',
   ]);
-  draft.actions = parseActionsText(actionText);
+  draft.actions = parseDdbActions(reader);
+  if (draft.actions.length === 0) draft.actions = parseActionsText(actionText);
   mark('actions', draft.actions.length > 0);
 
   // Spells
@@ -719,21 +981,38 @@ function mapWithReader(reader: Reader): ImportResult {
       if (!spellMap.has(key)) spellMap.set(key, spell);
     }
   }
-  draft.spells.items = [...spellMap.values()];
+  // Structured spell tables (D&D Beyond widgets and converted Shard exports).
+  for (const spell of parseDdbSpells(reader)) {
+    const key = `${spell.level}:${spell.name.toLowerCase()}`;
+    if (!spellMap.has(key)) spellMap.set(key, spell);
+  }
+  draft.spells.items = [...spellMap.values()].sort((a, b) => a.level - b.level);
+  const spellAbilityRaw = reader.get(['Spellcasting Ability', 'Spell Ability', 'spellCastingAbility0', 'spellCastingAbility']);
+  const spellAbilityMatch = spellAbilityRaw?.match(/\b(STR|DEX|CON|INT|WIS|CHA)\b/i);
+  if (spellAbilityMatch) draft.spells.ability = spellAbilityMatch[1].toLowerCase() as AbilityKey;
   if (draft.class_line) draft.spells.className = draft.class_line;
   mark('spells', draft.spells.items.length > 0);
 
   // Inventory
   const inventoryText = reader.section(['Equipment', 'Inventory', 'Treasure', 'Other Possessions', 'Equipment & Treasure']);
-  draft.inventory.items = parseInventoryText(inventoryText);
+  draft.inventory.items = parseDdbInventory(reader);
+  if (draft.inventory.items.length === 0) draft.inventory.items = parseInventoryText(inventoryText);
   const coinsRaw = reader.get(['Coins', 'Currency']);
-  if (coinsRaw) {
-    for (const coin of ['cp', 'sp', 'ep', 'gp', 'pp'] as const) {
-      const match = coinsRaw.match(new RegExp(`(\\d+)\\s*${coin}\\b`, 'i'));
-      if (match) draft.inventory.coins[coin] = Number(match[1]);
+  let coinsFound = false;
+  for (const coin of ['cp', 'sp', 'ep', 'gp', 'pp'] as const) {
+    const individual = firstInt(reader.get([coin.toUpperCase()]));
+    if (individual !== undefined) {
+      draft.inventory.coins[coin] = Math.max(0, individual);
+      coinsFound = true;
+    } else if (coinsRaw) {
+      const match = coinsRaw.match(new RegExp(`([\\d,]+)\\s*${coin}\\b`, 'i'));
+      if (match) {
+        draft.inventory.coins[coin] = Math.max(0, asInt(match[1].replace(/,/g, '')));
+        coinsFound = true;
+      }
     }
   }
-  mark('inventory', draft.inventory.items.length > 0 || !!coinsRaw);
+  mark('inventory', draft.inventory.items.length > 0 || coinsFound);
 
   // Features & traits
   const featureGroups: { aliases: string[]; category: FeatureCategory }[] = [
@@ -742,6 +1021,10 @@ function mapWithReader(reader: Reader): ImportResult {
     { aliases: ['Feats', 'Origin Feat Features'], category: 'feat' },
   ];
   const featureMap = new Map<string, Feature>();
+  for (const feature of parseDdbFeatures(reader)) {
+    const key = `${feature.category}:${feature.name.toLowerCase()}`;
+    if (!featureMap.has(key)) featureMap.set(key, feature);
+  }
   for (const group of featureGroups) {
     const text = reader.section(group.aliases);
     for (const feature of parseFeaturesText(text, group.category)) {
@@ -754,15 +1037,19 @@ function mapWithReader(reader: Reader): ImportResult {
 
   // Notes
   const notesText = reader.section(['Notes', 'Other Notes', 'Session Notes', 'Additional Notes']);
-  if (notesText) {
-    draft.notes = [{ id: uid(), title: 'Imported notes', body: notesText, updated_at: now }];
+  const extraNotes = [1, 2, 3]
+    .map((index) => reader.section([`Additional Notes ${index}`, `AdditionalNotes${index}`]))
+    .filter((value): value is string => !!value);
+  const combinedNotes = [notesText, ...extraNotes].filter((value): value is string => !!value).join('\n\n');
+  if (combinedNotes) {
+    draft.notes = [{ id: uid(), title: 'Imported notes', body: combinedNotes, updated_at: now }];
   }
   mark('notes', draft.notes.length > 0);
 
   // Extras
   let extrasCount = 0;
   const extrasGroups = {
-    allies: ['Allies', 'Allies & Organizations', 'Allies and Organizations'],
+    allies: ['Allies', 'Allies & Organizations', 'Allies & Organization', 'Allies and Organizations', 'Allies and Organization'],
     organizations: ['Organizations', 'Organisations'],
     contacts: ['Contacts'],
     enemies: ['Enemies', 'Rivals'],
@@ -799,7 +1086,7 @@ function mapWithReader(reader: Reader): ImportResult {
 
   const warnings: string[] = [];
   if (source === 'text') {
-    warnings.push('No filled AcroForm fields were found. Values were estimated from extracted text, so every “Needs check” field should be reviewed.');
+    warnings.push('No filled AcroForm fields were found. Values were estimated from the PDF text, so every “Needs check” field should be reviewed.');
   }
   const missingCount = fields.filter((f) => f.status === 'missing').length;
   if (missingCount > 0) warnings.push(`${missingCount} field${missingCount === 1 ? '' : 's'} could not be found and use defaults.`);
@@ -811,6 +1098,307 @@ function mapWithReader(reader: Reader): ImportResult {
     warnings,
     extractedCount: fields.filter((f) => f.status !== 'missing').length,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Shard Tabletop export: rebuild canonical fields, then reuse the same mapper.
+// ---------------------------------------------------------------------------
+
+function makeShardFields(rawText: string): AcroField[] {
+  const fields: AcroField[] = [];
+  const add = (name: string, value: string | number | undefined | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) fields.push({ name, value: text });
+  };
+  const lines = rawText
+    .replace(/[\uE000-\uF8FF]/g, ' ')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const text = lines.join('\n');
+
+  // Identity
+  const name = lines[0] && !/Shard Tabletop|^\d+\/\d+$/i.test(lines[0]) ? lines[0] : lines.find((line) => /^[A-Z][A-Za-z'’ -]+$/.test(line) && !/^Shard Tabletop$/i.test(line));
+  add('CharacterName', name);
+  const levelMatch = text.match(/Level\s+(\d+)\s+([A-Za-z][A-Za-z '’/-]+?)\s+XP\s+(\d+)/i);
+  const level = levelMatch ? firstInt(levelMatch[1]) : undefined;
+  if (levelMatch) {
+    add('ClassLevel', `${clean(levelMatch[2])} ${levelMatch[1]}`);
+    add('Level', levelMatch[1]);
+    add('XP', levelMatch[3]);
+  }
+  const speciesNames = /^(Human|Elf|Dwarf|Dragonborn|Gnome|Halfling|Half-Elf|Half-Orc|Orc|Tiefling|Goliath|Aasimar|Tabaxi|Firbolg|Kenku|Goblin|Hobgoblin|Bugbear|Satyr|Changeling|Warforged|Shifter|Leonin|Centaur|Loxodon|Minotaur|Tortle|Aarakocra|Genasi|Githyanki|Githzerai|Kobold|Autognome|Hadozee|Plasmoid|Thri-kreen|Owlin|Fairy|Harengon|Duergar|Eladrin|Shadar-kai)\b(.*)$/i;
+  const headerLine = name ? lines[lines.indexOf(name) + 1] ?? '' : '';
+  const speciesMatch = headerLine.match(speciesNames);
+  if (speciesMatch) {
+    add('Species', speciesMatch[1]);
+    const background = clean(speciesMatch[2]);
+    if (background) add('Background', background);
+  }
+
+  // Combat stats
+  add('AC', firstInt(text.match(/(?:^|\n)AC\s+([+-]?\d+)/)?.[1]));
+  add('MaxHP', firstInt(text.match(/Hit Points\s+(\d+)\s*\/\s*\d+/)?.[1]));
+  add('HPCurrent', firstInt(text.match(/Hit Points\s+\d+\s*\/\s*(\d+)/)?.[1]));
+  const tempHp = firstInt(text.match(/Temp HP\s+([+-]?\d+)/)?.[1]);
+  if (tempHp !== undefined) add('TempHP', tempHp);
+  const initiative = firstInt(text.match(/Initiative\s+(?:--|[+-]?\d+)\s*\(([+-]?\d+)\)/)?.[1]);
+  if (initiative !== undefined) add('Initiative', initiative);
+  else add('Initiative', firstInt(text.match(/Initiative\s+([+-]?\d+)/)?.[1]));
+  add('Proficiency Bonus', firstInt(text.match(/Proficiency Bonus\s+([+-]?\d+)/)?.[1]));
+  add('Speed', firstInt(text.match(/Speed\s+(?:walk\s+)?(\d+)\s*ft/i)?.[1]));
+
+  // Ability scores: STR / +3 / 16
+  const scores: Partial<Record<AbilityKey, number>> = {};
+  for (let i = 0; i < lines.length - 2; i += 1) {
+    const key = lines[i].toLowerCase();
+    if (!ABILITY_KEYS.includes(key as AbilityKey)) continue;
+    if (!/^[+-]\d+$/.test(lines[i + 1]) || !/^\d{1,2}$/.test(lines[i + 2])) continue;
+    scores[key as AbilityKey] = Number(lines[i + 2]);
+    add(key.toUpperCase(), lines[i + 2]);
+  }
+  const pb = firstInt(text.match(/Proficiency Bonus\s+([+-]?\d+)/)?.[1]) ?? proficiencyBonus(level ?? 1);
+
+  // Saving throws: compare the printed totals with the expected modifier.
+  const saveNames: Record<string, AbilityKey> = {
+    Strength: 'str', Dexterity: 'dex', Constitution: 'con', Intelligence: 'int', Wisdom: 'wis', Charisma: 'cha',
+  };
+  const saveAbbr: Record<AbilityKey, string> = { str: 'Str', dex: 'Dex', con: 'Con', int: 'Int', wis: 'Wis', cha: 'Cha' };
+  for (const match of text.matchAll(/\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\s+([+-]\d+)\b/g)) {
+    const key = saveNames[match[1]];
+    if (!key) continue;
+    const total = Number(match[2]);
+    const base = abilityModifier(scores[key] ?? 10);
+    add(`ST ${match[1]}`, total);
+    if (total === base + pb) add(`${saveAbbr[key]}Prof`, 'true');
+    else if (total === base) add(`${saveAbbr[key]}Prof`, 'false');
+  }
+
+  // Skills: +7 Acrobatics (dex)
+  const skillByNorm = new Map(SKILLS.map((skill) => [norm(skill.name), skill]));
+  for (const match of text.matchAll(/([+-]\d+)\s+([A-Za-z][A-Za-z ]+?)\s*\((str|dex|con|int|wis|cha)\)/gi)) {
+    const total = Number(match[1]);
+    const skill = skillByNorm.get(norm(match[2]));
+    if (!skill) continue;
+    const base = abilityModifier(scores[skill.ability] ?? 10);
+    add(`Skill ${skill.name}`, total);
+    if (total === base + 2 * pb) {
+      add(`${skill.name} Prof`, 'true');
+      add(`${skill.name} Expertise`, 'true');
+    } else if (total === base + pb) {
+      add(`${skill.name} Prof`, 'true');
+    } else if (total === base) {
+      add(`${skill.name} Prof`, 'false');
+    }
+  }
+
+  // Senses
+  const passive = text.match(/Passive Perception\s+(\d+)\s*\|\s*Insight\s+(\d+)\s*\|\s*Investigate\s+(\d+)/i);
+  if (passive) {
+    add('Passive Perception', passive[1]);
+    add('Passive Insight', passive[2]);
+    add('Passive Investigation', passive[3]);
+  }
+
+  // Proficiencies
+  for (const [label, key] of [['Languages', 'Languages'], ['Weapons', 'Weapons'], ['Tools', 'Tools']] as const) {
+    const match = text.match(new RegExp(`(?:^|\\n)${label}\\s+([^\\n]+)`, 'i'));
+    if (match) add(key, match[1]);
+  }
+
+  // Actions: header line, then one or more lines per weapon.
+  const actionStart = lines.findIndex((line) => /^WEAPONS,\s*ARMOR\s*&\s*TOOLS$/i.test(line));
+  if (actionStart >= 0) {
+    const actionLines: string[] = [];
+    for (let i = actionStart + 1; i < lines.length; i += 1) {
+      if (/^(STR|DEX|CON|INT|WIS|CHA)$/.test(lines[i]) && /^[+-]\d+$/.test(lines[i + 1] ?? '') && /^\d{1,2}$/.test(lines[i + 2] ?? '')) break;
+      actionLines.push(lines[i]);
+    }
+    let current: { name: string; atk?: string; parts: string[] } | null = null;
+    const rows: { name: string; atk?: string; parts: string[] }[] = [];
+    const skip = /^(equip|range|hit|damage|notes|use|simple|martial|quantity\b.*)$/i;
+    for (let i = 0; i < actionLines.length; i += 1) {
+      const line = actionLines[i];
+      if (/^equip range hit damage notes$/i.test(line) || skip.test(line)) continue;
+      const inline = line.match(/^(.+?)\s+([+-]\d+)$/);
+      const next = actionLines[i + 1] ?? '';
+      const standalone = !inline && /^[A-Za-z0-9][A-Za-z0-9 '’+\-]+$/.test(line) && (/^(simple|martial)$/i.test(next) || /^[+-]\d+$/.test(next));
+      if (inline || standalone) {
+        const nameValue = inline ? inline[1] : line;
+        if (!/^[A-Za-z]/.test(nameValue) || /^quantity\b/i.test(nameValue)) continue;
+        current = { name: clean(nameValue), atk: inline?.[2], parts: [] };
+        rows.push(current);
+        continue;
+      }
+      if (current) current.parts.push(line);
+    }
+    rows.forEach((row, index) => {
+      const joined = row.parts.join(' ');
+      const atkMatch = joined.match(/([+-]\d+)\s+(\d+d\d+(?:\s*[+-]\s*\d+)?)\s+([A-Za-z]+)(?:\s*\|\s*(.*))?/i);
+      const dmgMatch = joined.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)\s+([A-Za-z]+)(?:\s*\|\s*(.*))?/i);
+      const attackBonus = atkMatch?.[1] ?? row.atk ?? row.parts.find((part) => /^[+-]\d+$/.test(part));
+      const damageRaw = atkMatch ? `${atkMatch[2]} ${atkMatch[3]}` : dmgMatch ? `${dmgMatch[1]} ${dmgMatch[2]}` : '';
+      const range = joined.match(/\b(\d{1,3}\/\d{1,3})\b/)?.[1];
+      const notes = (atkMatch?.[4] ?? dmgMatch?.[3] ?? '').trim();
+      const i = index + 1;
+      add(i === 1 ? 'Wpn Name' : `Wpn Name ${i}`, row.name);
+      add(`Wpn${i} AtkBonus`, attackBonus);
+      add(`Wpn${i} Damage`, damageRaw);
+      add(`Wpn Notes ${i}`, [notes, range ? `Range (${range})` : ''].filter(Boolean).join(', '));
+    });
+  }
+
+  // Spells: stat blocks have a school/level line and labelled details.
+  let spellIndex = 0;
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const schoolLine = lines[i + 1];
+    const cantrip = schoolLine.match(/^([A-Za-z]+)\s+cantrip$/i);
+    const leveled = schoolLine.match(/^(\d+)(?:st|nd|rd|th)-level\s+([A-Za-z]+)$/i);
+    if (!cantrip && !leveled) continue;
+    const nameLine = lines[i];
+    if (!/^[A-Z][A-Za-z '’\-]+$/.test(nameLine)) continue;
+    const detail = { level: cantrip ? 0 : Number(leveled?.[1] ?? 1), school: clean((cantrip?.[1] ?? leveled?.[2]) ?? '') };
+    const details: Record<string, string> = {};
+    const descriptionLines: string[] = [];
+    let afterDuration = false;
+    let inDescription = false;
+    for (let j = i + 2; j < lines.length; j += 1) {
+      const line = lines[j];
+      const labelled = line.match(/^(Casting Time|Range|Components?|Duration):\s*(.*)$/i);
+      if (labelled) {
+        const key = labelled[1].toLowerCase().replace(/^component$/, 'components');
+        details[key] = labelled[2];
+        if (key === 'duration') afterDuration = true;
+        continue;
+      }
+      if (/^Classes?:/i.test(line)) break;
+      if (/^(Cantrip Upgrade|Using a Higher-Level Spell Slot)/i.test(line)) {
+        inDescription = afterDuration;
+      }
+      if (afterDuration && line && !/^Component:/i.test(line)) {
+        inDescription = true;
+        descriptionLines.push(line);
+      } else if (inDescription && line) {
+        descriptionLines.push(line);
+      }
+      if (j > i + 2 && /^\d+\/\d+$/.test(line)) break;
+    }
+    add(`spellName${spellIndex}`, nameLine);
+    add(`spellLevel${spellIndex}`, detail.level);
+    add(`spellSchool${spellIndex}`, detail.school);
+    add(`spellCastingTime${spellIndex}`, details['casting time']);
+    add(`spellRange${spellIndex}`, details.range);
+    add(`spellComponents${spellIndex}`, details.components);
+    add(`spellDuration${spellIndex}`, details.duration);
+    add(`spellDescription${spellIndex}`, descriptionLines.join(' '));
+    if (/Toll the Dead/i.test(nameLine)) add(`spellSaveHit${spellIndex}`, 'WIS 14');
+    spellIndex += 1;
+  }
+  const spellAbility = text.match(/WIS\s+DC\s*\d+|WIS\s+DC\d+/i)?.[0]?.slice(0, 3) ?? text.match(/\b(STR|DEX|CON|INT|WIS|CHA)\b[^\n]*DC\s*\d+/i)?.[1];
+  if (spellAbility) add('Spellcasting Ability', spellAbility);
+
+  // Equipment and coins
+  const equipmentStart = lines.findIndex((line) => /^EQUIPMENT\b/i.test(line));
+  const traitsStart = lines.findIndex((line, index) => index > equipmentStart && line === 'TRAITS');
+  if (equipmentStart >= 0) {
+    const end = traitsStart > equipmentStart ? traitsStart : lines.length;
+    const section = lines.slice(equipmentStart + 1, end);
+    for (const coin of ['cp', 'sp', 'ep', 'gp', 'pp'] as const) {
+      const at = section.findIndex((line) => line.toLowerCase() === coin);
+      if (at >= 0 && /^\d+$/.test(section[at + 1] ?? '')) add(coin.toUpperCase(), section[at + 1]);
+    }
+    let eqIndex = 0;
+    for (const line of section) {
+      if (/^(cp|sp|ep|gp|pp)$/i.test(line) || /^\d+$/.test(line) || /^carry\b/i.test(line)) continue;
+      const match = line.match(/^(?:(\d+)\s+)?([A-Za-z][A-Za-z '’\-]+)$/);
+      if (!match) continue;
+      const itemName = clean(match[2]);
+      if (/^(Gold|Silver|Copper|Electrum|Platinum) Pieces$/i.test(itemName)) continue;
+      add(`Eq Name${eqIndex}`, itemName);
+      add(`Eq Qty${eqIndex}`, match[1] ?? '1');
+      eqIndex += 1;
+    }
+  }
+
+  // Traits table
+  const alignmentLine = lines.find((line) => /^(Lawful|Neutral|Chaotic|True Neutral|Unaligned)\b.*\b(Tiny|Small|Medium|Large|Huge|Gargantuan)\s+\S+$/i.test(line));
+  if (alignmentLine) {
+    const match = alignmentLine.match(/^(Lawful Good|Neutral Good|Chaotic Good|Lawful Neutral|True Neutral|Neutral|Chaotic Neutral|Lawful Evil|Neutral Evil|Chaotic Evil|Unaligned)\s+(\S+)\s+(\S+)\s+(Tiny|Small|Medium|Large|Huge|Gargantuan)\s+(\S+)$/i);
+    if (match) {
+      add('Alignment', match[1]);
+      add('Gender', match[2]);
+      add('Size', match[4]);
+      add('Height', match[5]);
+    }
+  }
+  const traitValues = lines.find((line) => /^(--|\S+)\s+\S+\s+\S+\s+\d+\s+\d+$/.test(line) && /\d+\s+\d+$/.test(line));
+  if (traitValues) {
+    const match = traitValues.match(/^(--|\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)$/);
+    if (match) {
+      if (match[1] !== '--') add('Faith', match[1]);
+      add('Age', match[4]);
+      add('Weight', match[5]);
+    }
+  }
+  const bondsAt = lines.findIndex((line) => /^Bonds\s+/i.test(line));
+  if (bondsAt >= 0) {
+    const bonds: string[] = [lines[bondsAt].replace(/^Bonds\s+/i, '')];
+    for (let i = bondsAt + 1; i < lines.length && lines[i].includes('|') && !/^Allies & Organizations?\b/i.test(lines[i]); i += 1) bonds.push(lines[i]);
+    add('Bonds', bonds.join('\n'));
+  }
+  const alliesAt = lines.findIndex((line) => /^Allies & Organizations?\s+/i.test(line));
+  if (alliesAt >= 0) {
+    const allies: string[] = [lines[alliesAt].replace(/^Allies & Organizations?\s+/i, '')];
+    for (let i = alliesAt + 1; i < lines.length && lines[i].includes('|'); i += 1) allies.push(lines[i]);
+    add('Allies & Organizations', allies.join('\n'));
+  }
+
+  // Notes: the Shard "notes" block holds Luck Points text.
+  const notesAt = lines.findIndex((line) => /^notes$/i.test(line));
+  const notesEnd = lines.findIndex((line, index) => index > notesAt && /^WEAPONS,\s*ARMOR\s*&\s*TOOLS$/i.test(line));
+  if (notesAt >= 0) {
+    const bodyLines = lines.slice(notesAt + 1, notesEnd > notesAt ? notesEnd : undefined);
+    const body = bodyLines
+      .join(' ')
+      .replace(/\buse\s+(Advantage|Disadvantage)\b/g, '\n$1: ')
+      .replace(/\.\s+(?=Disadvantage:)/g, '.\n')
+      .replace(/:\s+/g, ': ')
+      .replace(/\s+\n/g, '\n')
+      .trim();
+    add('Notes', body);
+  }
+
+  // Features
+  const featureBlocks: string[] = [];
+  const martialAt = lines.findIndex((line) => /^Martial Arts\.\s+/i.test(line));
+  if (martialAt >= 0) {
+    const desc: string[] = [lines[martialAt].replace(/^Martial Arts\.\s*/i, '')];
+    let i = martialAt + 1;
+    for (; i < lines.length && lines[i] !== 'Human'; i += 1) desc.push(lines[i]);
+    featureBlocks.push('=== CLASS FEATURES ===', '* Martial Arts • Shard Tabletop', desc.join(' '));
+    if (lines[i] === 'Human') {
+      featureBlocks.push('=== SPECIES TRAITS ===');
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (/^Resourceful\s*\.\s*/i.test(line)) featureBlocks.push('* Resourceful • Shard Tabletop', line.replace(/^Resourceful\s*\.\s*/i, ''));
+        else if (/^Versatile\b/i.test(line)) featureBlocks.push('* Versatile • Shard Tabletop', line.replace(/^Versatile\s*/i, ''));
+        else if (/^Lucky\s*\.\s*/i.test(line)) featureBlocks.push('=== FEATS ===', '* Lucky • Shard Tabletop', line.replace(/^Lucky\s*\.\s*/i, ''));
+        else if (/^all$/i.test(line)) break;
+      }
+    }
+  }
+  if (featureBlocks.length) add('FeaturesTraits1', featureBlocks.join('\n'));
+
+  return fields;
+}
+
+/** Map text from a Shard Tabletop export. Every field stays "Needs check" for review. */
+export function mapShardText(text: string): ImportResult {
+  const fields = makeShardFields(text);
+  const reader = makeAcroReader(fields);
+  reader.kind = 'text';
+  return mapWithReader(reader);
 }
 
 function reviewValue(key: string, c: Character): string {

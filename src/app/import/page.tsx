@@ -439,7 +439,7 @@ export default function ImportPage() {
                   </h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-ink/60">
                     <strong className="font-semibold text-ink">{fileName}</strong> ·{' '}
-                    {result.source === 'acroform' ? 'Read from filled AcroForm fields' : 'Estimated from flattened PDF text'} ·{' '}
+                    {result.source === 'acroform' ? 'Read from filled PDF form fields' : 'Estimated from PDF text'} ·{' '}
                     {result.extractedCount} of {result.fields.length} areas found
                   </p>
                 </div>

@@ -165,6 +165,189 @@ test('flattened PDF falls back to text and marks estimated fields for review', a
   assert.ok(result.warnings.some((warning) => /No filled AcroForm fields/i.test(warning)));
 });
 
+test('D&D Beyond widget-only PDF maps filled fields and reads damaged values from appearance streams', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('zuldrak.pdf')));
+  assert.equal(result.source, 'acroform');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Zuldrak Jötunheimr');
+  assert.equal(c.class_line, 'Barbarian 3 / Warlock 1');
+  assert.equal(c.species, 'Goliath');
+  assert.equal(c.gender, 'male');
+  assert.equal(c.background.background, 'Sage');
+  assert.equal(c.background.alignment, 'Lawful Neutral');
+  assert.equal(c.background.age, '20');
+  assert.equal(c.background.size, 'Medium');
+  assert.equal(c.background.faith, 'Thor');
+  assert.match(c.background.personality, /hearty feasts/);
+  assert.equal(c.level, 4);
+  assert.equal(c.xp, 900);
+  assert.equal(c.xp_next, 6500);
+  assert.equal(c.proficiency_bonus, 2);
+  assert.deepEqual(c.ability_scores, { str: 15, dex: 12, con: 15, int: 10, wis: 11, cha: 14 });
+  assert.equal(c.max_hp, 39);
+  assert.equal(c.current_hp, 39, 'no Current HP widget is filled, so current HP starts at max');
+  assert.equal(c.temp_hp, 0);
+  assert.equal(c.ac, 15);
+  assert.equal(c.speed, 35);
+  assert.equal(c.initiative_bonus, 0, 'Initiative +1 minus DEX +1 is a 0 misc bonus');
+
+  assert.equal(c.saving_throws.str.proficient, true);
+  assert.equal(c.saving_throws.dex.proficient, false);
+  assert.equal(c.saving_throws.dex.ad, 'A');
+  assert.match(c.saving_throws.dex.note ?? '', /Advantage on DEX/);
+  assert.equal(c.saving_throws.con.proficient, true);
+  assert.equal(c.saving_throws.int.proficient, false);
+  assert.equal(c.saving_throws.wis.proficient, false);
+  assert.equal(c.saving_throws.cha.proficient, false);
+
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['animal-handling', 'arcana', 'athletics', 'history', 'intimidation'],
+  );
+  assert.ok(Object.values(c.skills).every((entry) => entry.bonusOverride == null), 'blank proficiency widgets must not become numeric overrides');
+  assert.deepEqual(c.senses.passiveOverrides, { perception: 10, investigation: 10, insight: 10 });
+  assert.equal(c.proficiencies.armor, 'Light Armor, Medium Armor, Shields');
+  assert.equal(c.proficiencies.weapons, 'Martial Weapons, Simple Weapons');
+  assert.equal(c.proficiencies.tools, "Calligrapher's Supplies");
+  assert.equal(c.proficiencies.languages, 'Common, Elvish, Giant');
+
+  assert.deepEqual(c.actions.map((action) => action.name), ['Blade of Frost', 'Greataxe', 'Handaxe', 'Handaxe', 'Handaxe', 'Handaxe']);
+  assert.equal(c.actions[0].attackBonus, 8);
+  assert.equal(c.actions[0].damage, '1d6+6');
+  assert.equal(c.actions[0].damageType, 'Piercing');
+  assert.equal(c.actions[0].range, '');
+  assert.equal(c.actions[0].notes, 'Martial, Finesse, Light, Vex');
+  assert.equal(c.actions[2].range, '20/60 ft.');
+  assert.equal(c.actions[2].notes, 'Simple, Light, Thrown, Vex');
+
+  assert.deepEqual(
+    c.spells.items.map((spell) => `${spell.level}:${spell.name}`),
+    ['0:Eldritch Blast', '0:Crackling Cleave', '0:Fire Bolt', '0:Create Bonfire', '1:Lightning wave', '1:Lightning Smite', '1:Earth Tremor'],
+  );
+  assert.equal(c.spells.ability, 'cha');
+  assert.equal(c.spells.items[0].attackBonus, 4);
+  assert.equal(c.spells.items[3].saveDc, 12);
+  assert.equal(c.spells.items[3].concentration, true);
+  assert.equal(c.spells.items[5].castingTime, '1 bonus action');
+
+  assert.equal(c.inventory.items.length, 15);
+  assert.equal(c.inventory.coins.gp, 4539);
+  assert.equal(c.inventory.coins.sp, 8);
+  const torch = c.inventory.items.find((item) => item.name === 'Torch');
+  assert.equal(torch?.quantity, 10);
+  assert.equal(torch?.weight, 1, 'D&D Beyond stores total stack weight, so split it per item');
+  assert.equal(c.inventory.items.find((item) => item.name === 'Rations')?.weight, 2);
+
+  assert.equal(c.features.length, 19);
+  assert.ok(c.features.some((feature) => feature.category === 'class' && feature.name === 'Rage'));
+  assert.ok(c.features.some((feature) => feature.category === 'species' && feature.name === 'Giant Ancestry'));
+  assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Magic Initiate (Wizard)'));
+  assert.match(c.features.find((feature) => feature.name === 'Rage')?.description ?? '', /Bonus action to enter Rage/);
+
+  assert.match(c.notes[0]?.body ?? '', /impossibly heavy/);
+  assert.equal(result.extractedCount, 21);
+  assert.deepEqual(result.fields.filter((field) => field.status === 'missing').map((field) => field.key), ['defenses', 'extras']);
+  assert.ok(result.fields.filter((field) => field.status !== 'missing').every((field) => field.status === 'ok'), 'filled fields should be marked Found, not Needs check');
+});
+
+test('Shard Tabletop text export maps the sheet, spells, equipment, traits, and features', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('shard-tabletop.pdf')));
+  assert.equal(result.source, 'text');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Li Shen');
+  assert.equal(c.class_line, 'Monk 1');
+  assert.equal(c.species, 'Human');
+  assert.equal(c.gender, 'male');
+  assert.equal(c.background.background, 'Guide');
+  assert.equal(c.background.alignment, 'Lawful Good');
+  assert.equal(c.background.age, '21');
+  assert.equal(c.background.height, '185');
+  assert.equal(c.background.weight, '78');
+  assert.equal(c.background.size, 'Medium');
+  assert.match(c.background.bonds ?? '', /Dietrich Wolfgang/);
+  assert.doesNotMatch(c.background.bonds ?? '', /Allies & Organization/, 'allies must not leak into Bonds');
+  assert.equal(c.level, 1);
+  assert.equal(c.xp, 0);
+  assert.equal(c.xp_next, 300);
+  assert.equal(c.proficiency_bonus, 2);
+  assert.deepEqual(c.ability_scores, { str: 16, dex: 20, con: 17, int: 14, wis: 18, cha: 13 });
+  assert.equal(c.max_hp, 11);
+  assert.equal(c.current_hp, 11);
+  assert.equal(c.temp_hp, 0);
+  assert.equal(c.ac, 19);
+  assert.equal(c.speed, 30);
+  assert.equal(c.initiative_bonus, 0, 'Initiative total is -- (+5), so +5 is only the DEX modifier');
+
+  assert.equal(c.saving_throws.str.proficient, true);
+  assert.equal(c.saving_throws.dex.proficient, true);
+  assert.equal(c.saving_throws.con.proficient, false);
+  assert.equal(c.saving_throws.int.proficient, false);
+  assert.equal(c.saving_throws.wis.proficient, false);
+  assert.equal(c.saving_throws.cha.proficient, false);
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['acrobatics', 'athletics', 'intimidation', 'stealth', 'survival'],
+  );
+  assert.ok(Object.values(c.skills).every((entry) => entry.bonusOverride == null));
+  assert.deepEqual(c.senses.passiveOverrides, { perception: 14, insight: 14, investigation: 12 });
+  assert.equal(c.proficiencies.armor, '');
+  assert.equal(c.proficiencies.weapons, 'shortsword, simple');
+  assert.equal(c.proficiencies.tools, "Cartographer's Tools, Pan Flute");
+  assert.equal(c.proficiencies.languages, 'Common, Draconic, Giant');
+
+  assert.deepEqual(c.actions.map((action) => action.name), ['Monk Unarmed Strike', 'Dagger', 'Spear']);
+  assert.equal(c.actions[0].attackBonus, 7);
+  assert.equal(c.actions[0].damage, '1d4+5');
+  assert.equal(c.actions[0].damageType, 'bludgeoning');
+  assert.equal(c.actions[1].range, '20/60 ft.');
+  assert.equal(c.actions[1].notes, 'finesse, light, thrown');
+  assert.equal(c.actions[2].damage, '1d6+5');
+
+  assert.deepEqual(c.spells.items.map((spell) => `${spell.level}:${spell.name}`), ['0:Guidance', '0:Toll the Dead', '1:Bless']);
+  assert.equal(c.spells.ability, 'wis');
+  assert.equal(c.spells.items[0].school, 'Divination');
+  assert.equal(c.spells.items[0].range, 'Touch');
+  assert.equal(c.spells.items[0].components, 'V, S');
+  assert.equal(c.spells.items[0].concentration, true);
+  assert.match(c.spells.items[0].description, /willing creature/);
+  assert.equal(c.spells.items[1].saveDc, 14);
+  assert.equal(c.spells.items[1].roll, 'save');
+  assert.equal(c.spells.items[2].school, 'enchantment');
+  assert.equal(c.spells.items[2].components, 'V, S, M (a Holy Symbol worth 5+ GP)');
+  assert.match(c.spells.items[2].description, /bless up to three creatures/);
+
+  assert.deepEqual(c.inventory.items.map((item) => `${item.name} x${item.quantity}`), [
+    'Dagger x5',
+    'Pouch x2',
+    "Smith's Tools x1",
+    'Spear x1',
+    "Traveler's Clothes x1",
+  ]);
+  assert.deepEqual(c.inventory.coins, { cp: 0, sp: 0, ep: 0, gp: 150, pp: 0 });
+
+  assert.deepEqual(c.features.map((feature) => `${feature.category}:${feature.name}`), [
+    'class:Martial Arts',
+    'species:Resourceful',
+    'species:Versatile',
+    'feat:Lucky',
+  ]);
+  assert.match(c.features[0].description, /unarmed strikes and monk weapons/);
+  assert.match(c.features[1].description, /Heroic Inspiration/);
+  assert.match(c.features[2].description, /Origin feat/);
+
+  assert.match(c.notes[0]?.body ?? '', /Luck Points/);
+  assert.match(c.notes[0]?.body ?? '', /impose Disadvantage/);
+  assert.match(c.extras.allies, /Aurinax\(Dragon\) \| Uncle/);
+  assert.doesNotMatch(c.extras.allies, /Bonds/);
+
+  assert.equal(result.extractedCount, 22);
+  assert.deepEqual(result.fields.filter((field) => field.status === 'missing').map((field) => field.key), ['defenses']);
+  assert.ok(result.fields.filter((field) => field.status !== 'missing').every((field) => field.status === 'uncertain'));
+  assert.ok(result.warnings.some((warning) => /No filled AcroForm fields/i.test(warning)));
+});
+
 test('empty AcroForm field list gives defaults and marks every area missing', () => {
   const result = mapAcroFields([]);
   assert.equal(result.source, 'acroform');
@@ -229,6 +412,24 @@ test('POST /api/import-pdf validates uploads and imports the fixture', async () 
   assert.equal(payload.source, 'acroform');
   assert.equal(payload.draft.name, 'Veyra Stonebrow');
   assert.equal(payload.fields.length, 23);
+
+  const ddbForm = new FormData();
+  ddbForm.append('file', new File([await fixture('zuldrak.pdf')], 'zuldrak.pdf', { type: 'application/pdf' }));
+  const ddb = await POST(new Request(url, { method: 'POST', body: ddbForm }));
+  assert.equal(ddb.status, 200);
+  const ddbPayload = (await ddb.json()) as { source: string; extractedCount: number; draft: { name: string } };
+  assert.equal(ddbPayload.source, 'acroform');
+  assert.equal(ddbPayload.draft.name, 'Zuldrak Jötunheimr');
+  assert.equal(ddbPayload.extractedCount, 21);
+
+  const shardForm = new FormData();
+  shardForm.append('file', new File([await fixture('shard-tabletop.pdf')], 'Shard Tabletop.pdf', { type: 'application/pdf' }));
+  const shard = await POST(new Request(url, { method: 'POST', body: shardForm }));
+  assert.equal(shard.status, 200);
+  const shardPayload = (await shard.json()) as { source: string; extractedCount: number; draft: { name: string } };
+  assert.equal(shardPayload.source, 'text');
+  assert.equal(shardPayload.draft.name, 'Li Shen');
+  assert.equal(shardPayload.extractedCount, 22);
 
   const wrongType = new FormData();
   wrongType.append('file', new File(['hello'], 'sheet.txt', { type: 'text/plain' }));

@@ -102,12 +102,12 @@ Only HP data is broadcast. Owner-only edits save to the database and are picked 
 
 - Route: `POST /api/import-pdf` (`src/app/api/import-pdf/route.ts`), called by `/import`.
 - Accepts one `file` field, `.pdf`/`application/pdf`, **10 MB maximum**.
-- **AcroForm path:** `pdf-lib` reads text fields, checkboxes, dropdowns, and radio groups. Both common field names (`CharacterName`, `STR`, `Athletics Prof`, …) and readable aliases are recognized.
-- **Text fallback path:** `unpdf` extracts page text (line breaks preserved). Section parsers read identity, scores, HP/AC/speed, saves, skills, senses, proficiencies, defenses, attacks, spells, inventory, features, notes, and background. Fields that were estimated from text are marked **Needs check**; fields that were absent are marked **Missing** and show defaults.
+- **AcroForm path:** `pdf-lib` reads text fields, checkboxes, dropdowns, and radio groups. It also reads widget annotations directly, which covers exports such as D&D Beyond sheets that keep filled values without an `/AcroForm` dictionary. Both common field names (`CharacterName`, `STR`, `Athletics Prof`, `Wpn1 AtkBonus`, `spellName0`, …) and readable aliases are recognized. If a long widget value has damaged UTF-16 bytes, its readable appearance stream is used instead.
+- **Text fallback path:** `unpdf` extracts page text (line breaks preserved). A dedicated reader handles Shard Tabletop exports (including its spells, equipment, traits, and feature layout). The generic section parsers read identity, scores, HP/AC/speed, saves, skills, senses, proficiencies, defenses, attacks, spells, inventory, features, notes, and background. Fields that were estimated from text are marked **Needs check**; fields that were absent are marked **Missing** and show defaults.
 - The Review & Fix form pre-fills everything and lets you edit every value before **Save Character**. Notes and list sections (actions, spells, inventory, features, extras) are exposed as JSON text areas for manual correction.
 - Scanned/image-only PDFs are not OCR'd; the user gets a clear error and can create a blank sheet instead.
 
-Fixtures used by the tests live at `tests/fixtures/acroform.pdf` (filled interactive form) and `tests/fixtures/flattened.pdf` (text fallback). Regenerate them with:
+Fixtures used by the tests live at `tests/fixtures/`: `acroform.pdf` (filled interactive form), `flattened.pdf` (generic text fallback), `zuldrak.pdf` (D&D Beyond widget-annotation export), and `shard-tabletop.pdf` (Shard Tabletop text export). Regenerate the first two with:
 
 ```bash
 npm run make:pdf-fixture
@@ -125,14 +125,14 @@ The header menu (three dots) exports a `<name>-backup.json` file and imports one
 | `npm run build` | Production build, including lint and type checks. |
 | `npm run start` | Serve a production build. |
 | `npm run typecheck` | `tsc --noEmit`. |
-| `npm test` | 31 unit/integration tests with the built-in Node test runner via `tsx`. |
+| `npm test` | 33 unit/integration tests with the built-in Node test runner via `tsx`. |
 | `npm run make:pdf-fixture` | Rebuild the AcroForm and flattened PDF fixtures. |
 
 `npm test` covers:
 
 - 5e rules math: ability modifiers, proficiency bonus, XP thresholds, passive scores, save/skill totals, HP clamping, damage/healing with Temp HP, Short/Long Rest, character normalization, backup sanitization.
 - The condition library: all 15 conditions, Exhaustion stacking/caps, reminders and badge cancellation, custom conditions.
-- PDF parsing: filled AcroForm mapping (all 23 review areas found), flattened text fallback (uncertain/missing flags), section parsers, empty/oversized/corrupt input, and the API route's validation.
+- PDF parsing: filled AcroForm mapping (all 23 review areas found), flattened text fallback (uncertain/missing flags), D&D Beyond widget-annotation mapping with appearance-stream fallback, Shard Tabletop text export mapping, section parsers, empty/oversized/corrupt input, and the API route's validation.
 - Demo backend behavior: auth, CRUD, HP clamping, share enable/regenerate/disable rules, stripped owner fields, public HP-only updates, backup parsing/application.
 - Static security assertions on `supabase/schema.sql`: RLS policy shape, no anon table grants, `SECURITY DEFINER`, token gating, and that `update_shared_hp` only assigns `current_hp`, `temp_hp`, and `updated_at`.
 
@@ -176,7 +176,7 @@ docs/screenshots/
 
 ## Known limits
 
-- The flattened-PDF text parser is heuristic and depends on readable labels; always check the Review & Fix form.
+- The text-based PDF parser is heuristic and depends on readable labels; always check the Review & Fix form.
 - Built-in condition rules are locked (custom conditions can be edited or removed). Reminder badges are hints; the table/DM resolves edge cases.
 - A spell's "free cast" is a one-use toggle, not a long-rest use counter.
 - The Warlock's Pact Weapon is a tracked flag with rules text, not full invocation automation.
