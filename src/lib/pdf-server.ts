@@ -1,6 +1,6 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { mapAcroFields, mapDiceCloudLayout, mapPdfText, mapRoll20Text, mapShardText, type AcroField, type PositionedText } from './pdf';
+import { mapAcroFields, mapDiceCloudLayout, mapPdfText, mapRoll20Text, mapShardLayout, mapShardText, type AcroField, type PositionedText } from './pdf';
 import { enrichImportedSpells, normalizeLibraryList } from './spell-library';
 import phbSpellsJson from '../data/phb-spells.json';
 import type { ImportResult, SpellLibraryEntry } from './types';
@@ -336,6 +336,9 @@ export async function parsePdfBytes(bytes: Uint8Array, library: SpellLibraryEntr
   }
 
   if (/Shard\s+Tabletop/i.test(text) && /WEAPONS,\s*ARMOR\s*&\s*TOOLS/i.test(text)) {
+    if (proxy && /(?:^|\n)\s*action\s+range\s+hit\/dc\s+effect\s+notes/i.test(text)) {
+      return withLibrarySpells(mapShardLayout(await extractPositionedText(proxy), text), library);
+    }
     return withLibrarySpells(mapShardText(text), library);
   }
 

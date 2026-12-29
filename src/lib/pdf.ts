@@ -379,6 +379,7 @@ function fieldMap(reader: Reader): Map<string, string> {
 function formatRangeValue(raw: string): string {
   const value = clean(raw);
   if (!value) return '';
+  if (/^(self|touch|special|sight|unlimited)$/i.test(value)) return value[0].toUpperCase() + value.slice(1).toLowerCase();
   if (/ft\.?|feet/i.test(value)) return value.replace(/ft\b\.?/i, 'ft.');
   return `${value} ft.`;
 }
@@ -399,6 +400,7 @@ function parseDdbActions(reader: Reader): ActionItem[] {
     const category = categories.includes(categoryRaw) ? categoryRaw : 'attack';
     const damageRaw = get(`Wpn${i} Damage`);
     const notesRaw = get(`Wpn Notes ${i}`);
+    const description = get(`Wpn${i} Description`);
     const rangeRaw = get(`Wpn${i} Range`);
     const rangeMatch = notesRaw.match(/Range\s*\(([^)]+)\)/i);
     const damageMatch = damageRaw.match(/^(\d+(?:d\d+)?(?:\s*[+-]\s*\d+)?)\s*(.*)$/i);
@@ -417,7 +419,7 @@ function parseDdbActions(reader: Reader): ActionItem[] {
       damage: damageMatch ? damageMatch[1].replace(/\s+/g, '') : damageRaw,
       damageType: damageType && damageType.length <= 30 ? damageType : '',
       notes,
-      description: '',
+      description,
       properties: notes.split(/,\s*/).map((part) => part.trim()).filter(Boolean),
       mastery: null,
       source: 'PDF import',
@@ -1417,6 +1419,274 @@ export function mapShardText(text: string): ImportResult {
   return mapWithReader(reader);
 }
 
+/** Map positioned text from a Shard Tabletop print. Reads the action and weapon tables by column. */
+export function mapShardLayout(tokens: PositionedText[], rawText = ''): ImportResult {
+  const baseFields = makeShardFields(rawText).filter((field) => !/^(?:wpn|eq)/i.test(norm(field.name)));
+  const fields: AcroField[] = [...baseFields];
+  const add = (name: string, value: string | number | undefined | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) fields.push({ name, value: text });
+  };
+  const pageRows = (page: number) =>
+    layoutRows(tokens.filter((token) => token.page === page && token.y > 35 && token.y < 820));
+  let actionIndex = 0;
+  const addAction = (entry: {
+    name: string;
+    category: ActionCategory;
+    type: string;
+    attackBonus?: number;
+    hitDc?: number;
+    range?: string;
+    damage?: string;
+    notes?: string;
+    description?: string;
+  }) => {
+    const i = actionIndex + 1;
+    actionIndex += 1;
+    add(i === 1 ? 'Wpn Name' : `Wpn Name ${i}`, entry.name);
+    add(`Wpn${i} AtkBonus`, entry.attackBonus);
+    add(`Wpn${i} HitDc`, entry.hitDc);
+    add(`Wpn${i} Range`, entry.range);
+    add(`Wpn${i} Damage`, entry.damage);
+    add(`Wpn Notes ${i}`, entry.notes);
+    add(`Wpn${i} Description`, entry.description);
+    add(`Wpn${i} Category`, entry.category);
+    add(`Wpn${i} Type`, entry.type);
+  };
+  const actionType = (category: ActionCategory): string => {
+    if (category === 'attack') return 'Attack (imported)';
+    if (category === 'bonus') return 'Bonus Action (imported)';
+    if (category === 'reaction') return 'Reaction (imported)';
+    if (category === 'action') return 'Action (imported)';
+    return 'Other (imported)';
+  };
+  const cleanColumnText = (parts: string[]): string =>
+    clean(parts.join(' '))
+      .replace(/\s+([.,;:!?])/g, '$1')
+      .replace(/^\|\s*/, '')
+      .replace(/\s*\|\s*/g, ' ')
+      .trim();
+
+  // Action table: pages 2 and 3, before the weapons table.
+  let parentHeading = '';
+  for (const page of [2, 3]) {
+    const rows = pageRows(page);
+    let start = 0;
+    let end = rows.length;
+    if (page === 2) {
+      const headerIndex = rows.findIndex((row) => rowCompact(row).startsWith('ACTIONRANGEHIT/DC'));
+      if (headerIndex < 0) continue;
+      start = headerIndex + 1;
+    }
+    const weaponsIndex = rows.findIndex((row) => rowCompact(row).includes('WEAPONS,ARMOR&TOOLS'));
+    if (weaponsIndex >= 0) end = weaponsIndex;
+
+    const names: { index: number; name: string; token: PositionedText; topLevel: boolean; parent: string }[] = [];
+    for (let i = start; i < end; i += 1) {
+      const row = rows[i];
+      const left = row.tokens.find(
+        (token) => token.x >= 50 && token.x <= 110 && /[A-Za-z0-9]/.test(clean(token.text)),
+      );
+      if (!left || !/^[A-Z]/.test(clean(left.text)) || /^(use|end|quantity|equip|range|hit|damage|notes)$/i.test(clean(left.text))) continue;
+      const name = clean(left.text);
+      if (name.length < 2 || name.length > 35 || name.split(/\s+/).length > 5) continue;
+      if (left.x < 70) {
+        parentHeading = name;
+        names.push({ index: i, name, token: left, topLevel: true, parent: '' });
+        continue;
+      }
+      const hasDescription = row.tokens.some(
+        (token) => token !== left && token.x > 120 && token.x < 330 && /[A-Za-z]/.test(clean(token.text)),
+      );
+      if (!hasDescription) continue;
+      names.push({ index: i, name, token: left, topLevel: false, parent: parentHeading });
+    }
+
+    for (let n = 0; n < names.length; n += 1) {
+      const entry = names[n];
+      if (entry.topLevel) continue;
+      const nextIndex = names[n + 1]?.index ?? end;
+      const regionRows = rows.slice(entry.index, nextIndex);
+      const regionTokens = regionRows.flatMap((row) => row.tokens);
+      const hasUse = regionTokens.some((token) => token.x < 75 && /^use$/i.test(clean(token.text)));
+      if (!hasUse) continue;
+
+      const name = entry.parent === 'Luck Points' && /^(Advantage|Disadvantage)$/i.test(entry.name) ? `Luck Points: ${entry.name}` : entry.name;
+      const descriptionParts: string[] = [];
+      for (const row of regionRows) {
+        const isNameRow = row === rows[entry.index];
+        for (const token of row.tokens) {
+          if (token === entry.token) continue;
+          if (token.x < 78 || token.x >= 330) continue;
+          if (isNameRow && token.x <= entry.token.x + (entry.token.width ?? 0) + 1) continue;
+          const value = clean(token.text);
+          if (value) descriptionParts.push(value);
+        }
+      }
+      const description = cleanColumnText(descriptionParts);
+
+      const categoryText = regionTokens
+        .filter((token) => token.x >= 330 && token.x < 360)
+        .map((token) => clean(token.text))
+        .join(' ');
+      let category: ActionCategory = 'other';
+      if (/\bBA\b|bonus action/i.test(categoryText)) category = 'bonus';
+      else if (/\bRA\b|\breaction\b/i.test(categoryText)) category = 'reaction';
+      else if (/^\s*(?:A|action)\s*$/i.test(categoryText)) category = 'action';
+      else if (/\breaction\b/i.test(description)) category = 'reaction';
+      else if (/\bbonus action\b/i.test(description)) category = 'bonus';
+
+      const rangeRaw = clean(
+        regionTokens
+          .filter((token) => token.x >= 360 && token.x < 398)
+          .map((token) => clean(token.text))
+          .join(' '),
+      );
+      const hitText = clean(
+        regionTokens
+          .filter((token) => token.x >= 398 && token.x < 425)
+          .map((token) => clean(token.text))
+          .join(' '),
+      );
+      const hitDc = /DC\s*\d+/i.test(hitText) ? firstInt(hitText) : undefined;
+      const attackBonus = hitDc === undefined ? firstInt(hitText.match(/[+-]\d+/)?.[0]) : undefined;
+      const effectText = clean(
+        regionTokens
+          .filter((token) => token.x >= 425 && token.x < 465)
+          .map((token) => clean(token.text))
+          .join(' '),
+      );
+      const damageRaw = effectText.match(/^(\d+(?:d\d+)?(?:\s*[+-]\s*\d+)?)/i)?.[1]?.replace(/\s+/g, '');
+      const notes = cleanColumnText(
+        regionTokens.filter((token) => token.x >= 465).map((token) => clean(token.text)),
+      );
+
+      addAction({
+        name,
+        category,
+        type: actionType(category),
+        attackBonus,
+        hitDc,
+        range: formatRangeValue(rangeRaw),
+        damage: damageRaw,
+        notes,
+        description,
+      });
+    }
+  }
+
+  // Weapons and tools table on page 3.
+  const rows3 = pageRows(3);
+  const weaponsHeaderIndex = rows3.findIndex((row) => rowCompact(row).includes('WEAPONS,ARMOR&TOOLS'));
+  if (weaponsHeaderIndex >= 0) {
+    const names: { index: number; name: string; token: PositionedText }[] = [];
+    for (let i = weaponsHeaderIndex + 1; i < rows3.length; i += 1) {
+      const row = rows3[i];
+      const left = row.tokens.find(
+        (token) => token.x >= 78 && token.x <= 220 && /[A-Za-z0-9]/.test(clean(token.text)),
+      );
+      if (!left || !/^[A-Z]/.test(clean(left.text)) || /^(simple|martial|use|end|quantity|equip|range|hit|damage|notes)$/i.test(clean(left.text))) continue;
+      const name = clean(left.text);
+      if (name.length < 2 || name.length > 35 || name.split(/\s+/).length > 4) continue;
+      const hasStats = row.tokens.some((token) => token.x >= 215 && token.x < 500 && /[0-9]/.test(clean(token.text)));
+      if (!hasStats) continue;
+      names.push({ index: i, name, token: left });
+    }
+    const damageTypes = /^(bludgeoning|piercing|slashing|fire|cold|acid|thunder|lightning|poison|psychic|radiant|necrotic|force|heal)$/i;
+    for (let n = 0; n < names.length; n += 1) {
+      const entry = names[n];
+      const nextIndex = names[n + 1]?.index ?? rows3.length;
+      const regionTokens = rows3.slice(entry.index, nextIndex).flatMap((row) => row.tokens);
+      const rangeRaw = clean(
+        regionTokens
+          .filter((token) => token.x >= 215 && token.x < 255)
+          .map((token) => clean(token.text))
+          .join(' '),
+      );
+      const hitText = clean(
+        regionTokens
+          .filter((token) => token.x >= 255 && token.x < 280)
+          .map((token) => clean(token.text))
+          .join(' '),
+      );
+      const hitDc = /DC\s*\d+/i.test(hitText) ? firstInt(hitText) : undefined;
+      const attackBonus = hitDc === undefined ? firstInt(hitText.match(/[+-]\d+/)?.[0]) : undefined;
+      const damage = clean(
+        regionTokens
+          .filter((token) => token.x >= 280 && token.x < 322)
+          .map((token) => clean(token.text))
+          .find((value) => /^\d+d\d+(?:[+-]\d+)?$/i.test(value)) ?? '',
+      );
+      const typeToken = regionTokens.find(
+        (token) => token.x >= 322 && token.x < 365 && damageTypes.test(clean(token.text)),
+      );
+      const damageType = typeToken ? clean(typeToken.text).toLowerCase() : '';
+      const notes = cleanColumnText(
+        regionTokens
+          .filter(
+            (token) =>
+              token !== typeToken &&
+              token.x >= 322 &&
+              /[A-Za-z]/.test(clean(token.text)) &&
+              !/^quantity$/i.test(clean(token.text)) &&
+              !damageTypes.test(clean(token.text)),
+          )
+          .map((token) => clean(token.text)),
+      );
+      const isOther = /^(Potion|Scroll|Wand|Rod|Staff of)/i.test(entry.name) || damageType === 'heal';
+      const category: ActionCategory = isOther ? 'other' : 'attack';
+      addAction({
+        name: entry.name,
+        category,
+        type: category === 'attack' ? 'Attack (imported)' : 'Item (imported)',
+        attackBonus,
+        hitDc,
+        range: formatRangeValue(rangeRaw),
+        damage: damage ? `${damage}${damageType ? ` ${damageType}` : ''}` : '',
+        notes,
+      });
+    }
+  }
+
+  // Inventory list on page 5: rows have a quantity cell and an item name cell.
+  const rows5 = pageRows(5);
+  const carryHeaderIndex = rows5.findIndex((row) => {
+    const compact = rowCompact(row);
+    return compact.includes('CARRY') && compact.includes('EQUIP') && compact.includes('USES');
+  });
+  if (carryHeaderIndex >= 0) {
+    let eqIndex = 0;
+    for (let i = carryHeaderIndex + 1; i < rows5.length; i += 1) {
+      const row = rows5[i];
+      if (rowCompact(row).includes('TRAITS') || rowCompact(row).includes('CREATURECOMPANIONS')) break;
+      const nameToken = row.tokens.find(
+        (token) =>
+          token.x >= 160 &&
+          token.x < 400 &&
+          /^[A-Za-z]/.test(clean(token.text)) &&
+          clean(token.text).length <= 60 &&
+          !/^(uses|carry|equip)$/i.test(clean(token.text)),
+      );
+      if (!nameToken) continue;
+      const itemName = clean(nameToken.text)
+        .replace(/2024$/, '')
+        .replace(/^2H\s+/i, '')
+        .trim();
+      if (itemName.length < 2 || /^(Gold|Silver|Copper|Electrum|Platinum) Pieces$/i.test(itemName)) continue;
+      const quantityToken = row.tokens.find((token) => token.x >= 118 && token.x < 160 && /^\d+$/.test(clean(token.text)));
+      const quantity = quantityToken ? Math.max(1, Number(quantityToken.text)) : 1;
+      add(`Eq Name${eqIndex}`, itemName);
+      add(`Eq Qty${eqIndex}`, quantity);
+      add(`Eq Weight${eqIndex}`, 0);
+      eqIndex += 1;
+    }
+  }
+
+  const reader = makeAcroReader(fields);
+  reader.kind = 'text';
+  return mapWithReader(reader);
+}
+
 // ---------------------------------------------------------------------------
 // Character Craft 5.5e export: AcroForm fields with generic widget names.
 // ---------------------------------------------------------------------------
@@ -1616,7 +1886,8 @@ function makeCharacterCraftFields(input: AcroField[]): AcroField[] {
   if (spellAbility) add('Spellcasting Ability', spellAbility);
 
   const classFeatures = [getRaw('class_features_1'), getRaw('class_features_2')]
-    .flatMap((value) => value.split('\n').map((line) => clean(line)).filter(Boolean));
+    .flatMap((value) => value.split('\n').map((line) => clean(line)).filter(Boolean))
+    .filter((line) => !/^(?:Starting|Multiclass)\b/i.test(line));
   if (classFeatures.length) add('Class Features', classFeatures.join('\n'));
   const speciesTraits = getRaw('species_traits');
   if (speciesTraits) add('Species Traits', speciesTraits);

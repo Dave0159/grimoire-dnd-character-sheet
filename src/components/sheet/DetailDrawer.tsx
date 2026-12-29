@@ -152,7 +152,7 @@ export function DetailDrawer({
     eyebrow = `${ACTION_CATEGORY_LABELS[item.category]} · ${item.equipped ? 'Equipped' : 'Unequipped'}`;
     title = item.name;
     subtitle = item.type || ACTION_CATEGORY_LABELS[item.category];
-    tags = [...item.tags, ...(item.custom?.pactWeapon ? ['Pact Weapon'] : []), ...(item.bonusOverride != null ? ['Custom hit bonus'] : [])];
+    tags = [...(item.ruleset ? [item.ruleset] : []), ...item.tags, ...(item.custom?.pactWeapon ? ['Pact Weapon'] : []), ...(item.bonusOverride != null ? ['Custom hit bonus'] : [])];
     customizeOptions = [
       { value: 'pact-weapon', label: item.custom?.pactWeapon ? 'Release Pact Weapon bond' : 'Pact Weapon: bind this weapon' },
       { value: 'bonus-1', label: 'Override hit bonus: +1' },
@@ -235,6 +235,7 @@ export function DetailDrawer({
     title = item.name;
     subtitle = [item.school || null, item.source || null].filter(Boolean).join(' · ') || 'Spell';
     tags = [
+      ...(item.ruleset ? [item.ruleset] : []),
       ...item.tags,
       ...(item.concentration ? ['Concentration'] : []),
       ...(item.ritual ? ['Ritual'] : []),
@@ -322,7 +323,7 @@ export function DetailDrawer({
     subtitle = [item.category === 'attunement' || item.attuned ? 'Attuned item' : null, item.custom?.pactWeapon ? 'Pact Weapon' : null]
       .filter(Boolean)
       .join(' · ') || 'Inventory item';
-    tags = [...item.tags, ...(item.attuned ? ['Attuned'] : []), ...(item.custom?.pactWeapon ? ['Pact Weapon'] : [])];
+    tags = [...(item.ruleset ? [item.ruleset] : []), ...item.tags, ...(item.attuned ? ['Attuned'] : []), ...(item.custom?.pactWeapon ? ['Pact Weapon'] : [])];
     customizeOptions = [
       { value: 'pact-weapon', label: item.custom?.pactWeapon ? 'Release Pact Weapon bond' : 'Pact Weapon: bind this item' },
       { value: 'attune-toggle', label: item.attuned ? 'End attunement' : 'Attune to this item' },
@@ -339,8 +340,21 @@ export function DetailDrawer({
             { label: 'Weight', value: item.weight > 0 ? `${item.weight} lb. each${item.quantity > 1 ? ` · ${Math.round(item.weight * item.quantity * 10) / 10} lb. total` : ''}` : '—' },
             { label: 'Cost', value: emptyToDash(item.cost) },
             { label: 'Attunement', value: item.attuned ? 'Attuned' : 'Not attuned' },
+            ...(item.damage ? [{ label: 'Damage', value: [item.damage, item.damageType].filter(Boolean).join(' ') }] : []),
+            ...(item.range ? [{ label: 'Range', value: item.range }] : []),
           ]}
         />
+        {item.mastery ? (
+          <section className="rounded-lg border border-crimson/20 bg-gradient-to-b from-crimson-soft/70 to-[#fffaf4] px-3.5 py-3">
+            <div className="flex items-start gap-2">
+              <Star className="mt-0.5 h-4 w-4 shrink-0 text-crimson-dark" aria-hidden="true" />
+              <div>
+                <h3 className="font-display text-base font-semibold text-ink">Mastery: {item.mastery.name}</h3>
+                <RulesText text={item.mastery.description} className="mt-1.5" />
+              </div>
+            </div>
+          </section>
+        ) : null}
         {item.custom?.pactWeapon ? (
           <div className="rounded-lg border border-crimson/20 bg-crimson-soft/50 px-3 py-2.5">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-crimson-dark">Pact Weapon</p>
@@ -410,9 +424,11 @@ export function DetailDrawer({
     icon = <AlertTriangle className="h-5 w-5" aria-hidden="true" />;
     const isExhaustion = item.conditionId === 'exhaustion' || item.id === 'exhaustion';
     const level = clamp(item.level ?? 1, 1, 6);
-    eyebrow = item.custom ? 'Custom condition' : isExhaustion ? 'Condition · 2024 rules · Cumulative' : 'Condition · 2024 rules';
+    const ruleset = item.ruleset ?? '2024';
+    eyebrow = item.custom ? 'Custom condition' : isExhaustion ? `Condition · ${ruleset} rules · Cumulative` : `Condition · ${ruleset} rules`;
     title = item.name || 'Condition';
-    subtitle = item.custom ? 'Added by the owner' : 'D&D 5e (2024) rules glossary';
+    subtitle = item.custom ? 'Added by the owner' : `D&D 5e (${ruleset}) rules glossary`;
+    tags = item.ruleset ? [item.ruleset] : [];
     canEdit = !readOnly && !!item.custom;
     const effects = conditionEffects(item);
     content = (

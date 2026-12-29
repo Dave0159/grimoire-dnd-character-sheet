@@ -80,10 +80,13 @@ test('filled AcroForm PDF maps every review area', async () => {
   assert.equal(c.inventory.items[0].quantity, 1);
   assert.equal(c.inventory.items[0].weight, 7);
   assert.equal(c.inventory.items[0].cost, '30 gp');
+  assert.equal(c.inventory.items[0].category, 'equipment', 'weapons are grouped as equipment');
   assert.equal(c.inventory.items[1].name, "Explorer's Pack");
+  assert.equal(c.inventory.items[1].category, 'backpack');
   assert.equal(c.inventory.items[1].weight, 55);
   assert.equal(c.inventory.items[1].cost, '10 gp');
   assert.equal(c.inventory.items[2].name, 'Rope');
+  assert.equal(c.inventory.items[2].category, 'backpack');
   assert.equal(c.inventory.items[2].quantity, 2);
   assert.equal(c.inventory.items[2].weight, 5);
 
@@ -146,6 +149,7 @@ test('flattened PDF falls back to text and marks estimated fields for review', a
 
   assert.deepEqual(c.spells.items.map((spell) => `${spell.level}:${spell.name}`), ['0:Fire Bolt', '1:Hex']);
   assert.deepEqual(c.inventory.items.map((item) => `${item.name} x${item.quantity}`), ['Greataxe x1', 'Rope x2']);
+  assert.deepEqual(c.inventory.items.map((item) => item.category), ['equipment', 'backpack']);
   assert.equal(c.inventory.items[0].weight, 7);
   assert.equal(c.inventory.items[0].cost, '30 gp');
   assert.equal(c.inventory.items[1].weight, 5);
@@ -348,6 +352,110 @@ test('Shard Tabletop text export maps the sheet, spells, equipment, traits, and 
   assert.ok(result.warnings.some((warning) => /No filled AcroForm fields/i.test(warning)));
 });
 
+test('Shard Tabletop print maps the action table, weapon rows, tools, and inventory by layout', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('shard-tabletop-ye-xiyan.pdf')));
+  assert.equal(result.source, 'text');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Ye Xiyan');
+  assert.equal(c.species, 'Human');
+  assert.equal(c.class_line, 'Monk 3');
+  assert.equal(c.level, 3);
+  assert.equal(c.speed, 40);
+  assert.equal(c.ac, 18);
+  assert.equal(c.max_hp, 21);
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['acrobatics', 'athletics', 'deception', 'perception', 'stealth'],
+  );
+
+  assert.deepEqual(c.actions.map((action) => action.name), [
+    'Deflect Missiles',
+    'Luck Points: Advantage',
+    'Luck Points: Disadvantage',
+    'Agile Parry',
+    "Kensei's Shot",
+    'Flurry of Blows',
+    'Patient Defense',
+    'Return Fire',
+    'Step of the Wind',
+    'Brawler',
+    'Monk Unarmed Strike',
+    'Dagger',
+    'Glaive',
+    'Hand Crossbow',
+    'Longsword',
+    'Potion of Healing',
+    'Rapier',
+  ]);
+
+  const deflect = c.actions.find((action) => action.name === 'Deflect Missiles');
+  assert.equal(deflect?.category, 'reaction');
+  assert.equal(deflect?.damage, '1d10+8');
+  assert.match(deflect?.description ?? '', /use your reaction to deflect/);
+
+  const flurry = c.actions.find((action) => action.name === 'Flurry of Blows');
+  assert.equal(flurry?.category, 'bonus');
+  assert.match(flurry?.notes ?? '', /2 unarmed attacks after an attack/);
+  assert.match(flurry?.description ?? '', /two unarmed strikes as a bonus action/);
+
+  const patient = c.actions.find((action) => action.name === 'Patient Defense');
+  assert.match(patient?.description ?? '', /take the Dodge action as a bonus action/);
+
+  const returnFire = c.actions.find((action) => action.name === 'Return Fire');
+  assert.equal(returnFire?.category, 'reaction');
+  assert.equal(returnFire?.attackBonus, 7);
+  assert.equal(returnFire?.damage, '1d4+5');
+  assert.equal(returnFire?.range, '20/60 ft.');
+
+  const dagger = c.actions.find((action) => action.name === 'Dagger');
+  assert.equal(dagger?.category, 'attack');
+  assert.equal(dagger?.attackBonus, 7);
+  assert.equal(dagger?.damage, '1d4+5');
+  assert.equal(dagger?.damageType, 'piercing');
+  assert.equal(dagger?.range, '20/60 ft.');
+  assert.equal(dagger?.notes, 'finesse, light, thrown');
+
+  const longsword = c.actions.find((action) => action.name === 'Longsword');
+  assert.equal(longsword?.attackBonus, 5);
+  assert.equal(longsword?.damage, '1d10+3');
+  assert.match(longsword?.notes ?? '', /versatile/);
+  assert.match(longsword?.notes ?? '', /Kensei Weapon/);
+
+  const handCrossbow = c.actions.find((action) => action.name === 'Hand Crossbow');
+  assert.equal(handCrossbow?.attackBonus, 7);
+  assert.equal(handCrossbow?.damage, '1d6+5');
+  assert.equal(handCrossbow?.range, '30/120 ft.');
+
+  assert.deepEqual(c.inventory.items.map((item) => `${item.name} x${item.quantity}`), [
+    'Arrow x39',
+    'Dagger x1',
+    "Dungeoneer's Pack x1",
+    'Glaive x1',
+    'Hand Crossbow x1',
+    "Healer's Kit x1",
+    'Hempen Rope (50 feet) x1',
+    'Longsword x1',
+    "Navigator's Tools x1",
+    'Potion of Healing x5',
+    'Pouch x1',
+    'Rapier x1',
+    "Traveler's Clothes x1",
+  ]);
+  for (const name of ['Dagger', 'Glaive', 'Hand Crossbow', 'Longsword', 'Rapier']) {
+    assert.equal(c.inventory.items.find((item) => item.name === name)?.category, 'equipment', `${name} is equipment`);
+  }
+  assert.equal(c.inventory.items.find((item) => item.name === 'Potion of Healing')?.category, 'backpack');
+  assert.deepEqual(c.inventory.coins, { cp: 0, sp: 228, ep: 0, gp: 203, pp: 0 });
+
+  assert.deepEqual(c.features.map((feature) => `${feature.category}:${feature.name}`), [
+    'class:Martial Arts',
+    'species:Resourceful',
+    'species:Versatile',
+    'feat:Lucky',
+  ]);
+});
+
 test('Character Craft 5.5e AcroForm export maps its generic form fields', async () => {
   const result = await parsePdfBytes(new Uint8Array(await fixture('character-craft.pdf')));
   assert.equal(result.source, 'acroform');
@@ -387,6 +495,7 @@ test('Character Craft 5.5e AcroForm export maps its generic form fields', async 
   assert.ok(c.features.some((feature) => feature.category === 'species' && feature.name === 'Resourceful'));
   assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Grappler (Strength)'));
   assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Alert'));
+  assert.ok(!c.features.some((feature) => /^(Starting|Multiclass)\b/.test(feature.name)), 'section headings are not class features');
   assert.match(c.features.find((feature) => feature.name === 'Resourceful')?.description ?? '', /Heroic Inspiration/);
 });
 
@@ -444,6 +553,10 @@ test('Roll20 2024 text export maps stats, attacks, spells, inventory, and featur
   assert.match(c.spells.items[1].description, /up to three creatures/);
 
   assert.equal(c.inventory.items.length, 13);
+  for (const name of ['Chain Mail', 'Javelin', 'Longsword', 'Shield']) {
+    assert.equal(c.inventory.items.find((item) => item.name === name)?.category, 'equipment', `${name} is equipment`);
+  }
+  assert.equal(c.inventory.items.find((item) => item.name === 'Robe')?.category, 'backpack');
   const javelin = c.inventory.items.find((item) => item.name === 'Javelin');
   assert.equal(javelin?.quantity, 6);
   assert.equal(javelin?.weight, 2, '12 lbs total is 2 lbs per javelin');
@@ -506,6 +619,7 @@ test('DiceCloud print maps positioned columns, actions, features, inventory, and
 
   assert.equal(c.inventory.items.length, 16);
   const dagger = c.inventory.items.find((item) => item.name === 'Dagger');
+  assert.equal(dagger?.category, 'equipment');
   assert.equal(dagger?.weight, 1);
   assert.equal(dagger?.cost, '2 gp');
   const torches = c.inventory.items.find((item) => item.name === 'Torches');
@@ -513,8 +627,10 @@ test('DiceCloud print maps positioned columns, actions, features, inventory, and
   assert.equal(torches?.weight, 1);
   assert.equal(torches?.cost, '1 sp');
   const darts = c.inventory.items.find((item) => item.name === 'Darts');
+  assert.equal(darts?.category, 'equipment');
   assert.equal(darts?.quantity, 10);
   assert.equal(darts?.weight, 0.25);
+  assert.equal(c.inventory.items.find((item) => item.name === 'Torches')?.category, 'backpack');
   assert.equal(c.inventory.coins.gp, 15);
   assert.equal(c.spells.items.length, 0);
 });

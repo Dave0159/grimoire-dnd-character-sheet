@@ -12,7 +12,7 @@ import {
   levelFromXp,
   proficiencyBonus,
 } from '@/lib/dnd';
-import type { AbilityKey, Character } from '@/lib/types';
+import type { AbilityKey, Character, Ruleset } from '@/lib/types';
 import { ModalShell } from './ModalShell';
 
 interface Props {
@@ -74,6 +74,7 @@ export function ManageCharacterModal({ character, onClose, onSave }: Props) {
   const [species, setSpecies] = useState(character.species);
   const [classLine, setClassLine] = useState(character.class_line);
   const [portraitUrl, setPortraitUrl] = useState(character.portrait_url ?? '');
+  const [ruleset, setRuleset] = useState<Ruleset>(character.ruleset);
   const [level, setLevel] = useState(String(character.level));
   const [xp, setXp] = useState(String(character.xp));
   const [maxHp, setMaxHp] = useState(String(character.max_hp));
@@ -123,6 +124,7 @@ export function ManageCharacterModal({ character, onClose, onSave }: Props) {
       speed: cleanSpeed,
       initiative_bonus: cleanInit,
       proficiency_bonus: proficiencyBonus(cleanLevel),
+      ruleset,
       ability_scores: scores,
       background: {
         ...character.background,
@@ -165,6 +167,30 @@ export function ManageCharacterModal({ character, onClose, onSave }: Props) {
               {nextThreshold !== null ? ` · Level ${previewLevel + 1} at ${nextThreshold.toLocaleString()} XP` : ' · Maximum level'}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-ink/40">Saving recalculates Proficiency Bonus from the level and sets the next-level threshold.</p>
+          </Section>
+
+          <Section title="Ruleset">
+            <div role="group" aria-label="Character ruleset" className="inline-flex rounded-md border border-crimson/25 bg-[#fbf6ec] p-0.5">
+              {(['2024', '2014'] as const).map((option) => {
+                const active = ruleset === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setRuleset(option)}
+                    aria-pressed={active}
+                    className={`min-h-9 rounded px-4 text-[11px] font-extrabold uppercase tracking-[0.08em] transition-colors ${
+                      active ? 'bg-crimson text-white shadow-sm' : 'text-ink/55 hover:bg-crimson-soft hover:text-crimson-dark'
+                    }`}
+                  >
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">
+              The compendium browser opens on this ruleset by default. 2024 uses SRD 5.2 and 2014 uses SRD 5.1. Only the owner can change it.
+            </p>
           </Section>
 
           <Section title="Combat">

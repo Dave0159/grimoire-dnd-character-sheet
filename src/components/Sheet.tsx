@@ -19,6 +19,7 @@ import {
 import { Portrait } from '@/components/Portrait';
 import { ShareModal } from '@/components/ShareModal';
 import { CombatStrip } from '@/components/sheet/CombatStrip';
+import { CompendiumModal } from '@/components/sheet/CompendiumModal';
 import { ConditionEditorModal } from '@/components/sheet/ConditionEditorModal';
 import { ConditionPicker } from '@/components/sheet/ConditionPicker';
 import { AkashicNoticeModal } from '@/components/sheet/AkashicNoticeModal';
@@ -49,12 +50,13 @@ import {
 } from '@/lib/backend';
 import { characterClasses, toCharacterSpell } from '@/lib/spell-library';
 import {
-  addBuiltinCondition,
   createCustomCondition,
   remindersFromConditions,
   removeCondition,
   setExhaustionLevel,
+  toggleCompendiumCondition,
 } from '@/lib/conditions';
+import { COMPENDIUM_ATTRIBUTION, actionFromInventoryItem } from '@/lib/compendium';
 import {
   applyDamage,
   applyHeal,
@@ -78,11 +80,14 @@ import {
 } from '@/lib/items';
 import type {
   AbilityKey,
+  ActionItem,
   Character,
+  CompendiumEntry,
   ConditionAnchor,
   DrawerData,
   DrawerKind,
   DrawerTarget,
+  InventoryItem,
   SheetTab,
   SkillKey,
   Spell,
@@ -349,6 +354,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
   const [itemManager, setItemManager] = useState<ItemKind | null>(null);
   const [itemEditor, setItemEditor] = useState<ItemEditorState | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [compendiumKind, setCompendiumKind] = useState<'spell' | 'inventory' | null>(null);
   const [forge, setForge] = useState<{ entry: SpellLibraryEntry | null } | null>(null);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [akashicNotice, setAkashicNotice] = useState<{ message: string; spellName: string; version?: string; note?: string } | null>(null);
@@ -623,6 +629,54 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
     setItemEditor({ kind, index: null, initial: blankItem(kind), isNew: true });
   }
 
+  function browseFromManager() {
+    if (!itemManager || (itemManager !== 'spell' && itemManager !== 'inventory')) return;
+    const kind = itemManager;
+    setItemManager(null);
+    setCompendiumKind(kind);
+  }
+
+  function createCustomFromCompendium() {
+    if (!compendiumKind) return;
+    const kind = compendiumKind;
+    setCompendiumKind(null);
+    setItemEditor({ kind, index: null, initial: blankItem(kind), isNew: true });
+  }
+
+  function addCompendiumSpell(spell: Spell) {
+    if (!character) return;
+    setCompendiumKind(null);
+    void onChange(
+      (previous) => ({ ...previous, spells: { ...previous.spells, items: [...previous.spells.items, spell] } }),
+      `${spell.name} added to Spells.`,
+    );
+    setDrawer({ kind: 'spell', id: spell.id });
+  }
+
+  function addCompendiumInventory(item: InventoryItem, action: ActionItem | null) {
+    if (!character) return;
+    setCompendiumKind(null);
+    void onChange(
+      (previous) => ({
+        ...previous,
+        inventory: { ...previous.inventory, items: [...previous.inventory.items, item] },
+        actions:
+          action && !previous.actions.some((entry) => entry.custom?.inventoryId === item.id)
+            ? [...previous.actions, action]
+            : previous.actions,
+      }),
+      action ? `${item.name} added. ${action.name} synced to Actions.` : `${item.name} added to Inventory.`,
+    );
+    setDrawer({ kind: 'inventory', id: item.id });
+  }
+
+  function toggleCompendium(entry: CompendiumEntry) {
+    void onChange((previous) => ({
+      ...previous,
+      conditions: toggleCompendiumCondition(previous.conditions, entry),
+    }));
+  }
+
   function editFromManager(id: string) {
     if (!itemManager || !character) return;
     const kind = itemManager;
@@ -721,7 +775,13 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
     void onChange((previous) => {
       if (kind === 'action') return { ...previous, actions: previous.actions.filter((entry) => entry.id !== id) };
       if (kind === 'spell') return { ...previous, spells: { ...previous.spells, items: previous.spells.items.filter((entry) => entry.id !== id) } };
-      if (kind === 'inventory') return { ...previous, inventory: { ...previous.inventory, items: previous.inventory.items.filter((entry) => entry.id !== id) } };
+      if (kind === 'inventory') {
+        return {
+          ...previous,
+          actions: previous.actions.filter((entry) => entry.custom?.inventoryId !== id),
+          inventory: { ...previous.inventory, items: previous.inventory.items.filter((entry) => entry.id !== id) },
+        };
+      }
       return { ...previous, features: previous.features.filter((entry) => entry.id !== id) };
     }, `${item?.name ?? 'Item'} deleted.`);
     if (drawer?.id === id) setDrawer(null);
@@ -752,13 +812,25 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
     } else if (target.kind === 'inventory') {
       const item = character.inventory.items.find((entry) => entry.id === target.id);
       if (!item) return;
-      void onChange((previous) => ({
-        ...previous,
-        inventory: {
-          ...previous.inventory,
-          items: previous.inventory.items.map((entry) => (entry.id === target.id ? { ...entry, equipped: !entry.equipped } : entry)),
-        },
-      }), `${item.name} ${item.equipped ? 'unequipped' : 'equipped'}.`);
+      const nowEquipped = !item.equipped;
+      void onChange((previous) => {
+        let actions = previous.actions.map((entry) =>
+          entry.custom?.inventoryId === item.id ? { ...entry, equipped: nowEquipped } : entry,
+        );
+        // Equipping a weapon with no linked attack adds it to the Actions tab.
+        if (nowEquipped && !previous.actions.some((entry) => entry.custom?.inventoryId === item.id)) {
+          const linked = actionFromInventoryItem({ ...item, equipped: true }, true);
+          if (linked) actions = [...actions, linked];
+        }
+        return {
+          ...previous,
+          actions,
+          inventory: {
+            ...previous.inventory,
+            items: previous.inventory.items.map((entry) => (entry.id === target.id ? { ...entry, equipped: nowEquipped } : entry)),
+          },
+        };
+      }, `${item.name} ${item.equipped ? 'unequipped' : 'equipped'}.`);
     }
   }
 
@@ -889,16 +961,6 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
       ...previous,
       skills: { ...previous.skills, [id]: { ...previous.skills[id], ad: nextAd(previous.skills[id].ad) } },
     }));
-  }
-
-  function toggleBuiltinCondition(id: string) {
-    void onChange((previous) => {
-      const existing = previous.conditions.find((condition) => condition.conditionId === id || condition.id === id);
-      return {
-        ...previous,
-        conditions: existing ? removeCondition(previous.conditions, existing.id) : addBuiltinCondition(previous.conditions, id),
-      };
-    });
   }
 
   function handleSetExhaustion(level: number) {
@@ -1082,6 +1144,9 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
             ? 'Shared view. Hit Points sync live; every other control is hidden or locked.'
             : 'Click any action, spell, item, feature, or condition to open its details. Changes save to your account.'}
         </p>
+        <p className="mx-auto mt-2 max-w-3xl text-center text-[10px] leading-relaxed text-ink/35">
+          {COMPENDIUM_ATTRIBUTION}
+        </p>
       </main>
 
       {drawerData ? (
@@ -1115,7 +1180,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
             character={character}
             style={{ top: conditionPicker.top, left: conditionPicker.left, width: conditionPicker.width, maxHeight: conditionPicker.maxHeight }}
             onClose={() => setConditionPicker(null)}
-            onToggle={toggleBuiltinCondition}
+            onToggleCompendium={toggleCompendium}
             onSetExhaustion={handleSetExhaustion}
             onAddCustom={handleAddCustomCondition}
             onRemoveCustom={handleRemoveCustomCondition}
@@ -1148,6 +1213,18 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
           onAdd={addFromManager}
           onEdit={editFromManager}
           onDelete={(id) => deleteItemFromManager(itemManager, id)}
+          onBrowse={itemManager === 'spell' || itemManager === 'inventory' ? browseFromManager : undefined}
+        />
+      ) : null}
+
+      {!readOnly && compendiumKind ? (
+        <CompendiumModal
+          character={character}
+          kind={compendiumKind}
+          onClose={() => setCompendiumKind(null)}
+          onAddSpell={addCompendiumSpell}
+          onAddInventory={addCompendiumInventory}
+          onCreateCustom={createCustomFromCompendium}
         />
       ) : null}
 

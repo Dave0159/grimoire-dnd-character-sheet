@@ -6,6 +6,7 @@ import { ABILITY_KEYS, clamp, formatMod, ordinal, spellBadge, spellStats } from 
 import type { Character, Spell } from '@/lib/types';
 import { ITEM_LABELS } from '@/lib/items';
 import { EmptyHint } from './SheetBits';
+import { RulesetBadge } from './RulesetBits';
 import type { TabProps } from './tabTypes';
 
 function shortTime(value: string): string {
@@ -401,6 +402,7 @@ export function SpellsTab({ character, readOnly, onOpen, onManage, onChange, onO
                                 HOMEBREW
                               </span>
                             ) : null}
+                            <RulesetBadge ruleset={spell.ruleset} />
                             <span>{[spell.school || null, spell.source || null].filter(Boolean).join(' · ') || '—'}</span>
                           </p>
                         </td>

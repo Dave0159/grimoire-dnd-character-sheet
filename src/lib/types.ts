@@ -1,3 +1,6 @@
+export type Ruleset = '2024' | '2014';
+export type RulesetFilter = Ruleset | 'both';
+
 export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 
 export type SkillKey =
@@ -80,6 +83,7 @@ export interface ActiveCondition {
   custom?: boolean;
   description?: string;
   effects?: string[];
+  ruleset?: Ruleset;
 }
 
 export type ActionCategory = 'attack' | 'action' | 'bonus' | 'reaction' | 'other' | 'limited';
@@ -114,7 +118,8 @@ export interface ActionItem {
   tags: string[];
   equipped: boolean;
   uses?: Uses | null;
-  custom?: { pactWeapon?: boolean };
+  custom?: { pactWeapon?: boolean; inventoryId?: string };
+  ruleset?: Ruleset;
 }
 
 export interface SpellComponentFlags {
@@ -221,6 +226,8 @@ export interface Spell {
   higherLevels?: SpellScaling[];
   spellConditions?: SpellConditionEffect[];
   libraryId?: string;
+  /** Ruleset the spell came from when it was added from the SRD compendium. */
+  ruleset?: Ruleset;
 }
 
 export interface SpellSlot {
@@ -261,6 +268,12 @@ export interface InventoryItem {
   source: string;
   tags: string[];
   custom?: { pactWeapon?: boolean };
+  /** Weapon data from the SRD compendium. Optional so old saved sheets stay valid. */
+  damage?: string;
+  damageType?: string;
+  range?: string;
+  mastery?: Mastery | null;
+  ruleset?: Ruleset;
 }
 
 export type CoinKey = 'cp' | 'sp' | 'ep' | 'gp' | 'pp';
@@ -338,6 +351,8 @@ export interface Character {
   initiative_bonus: number;
   proficiency_bonus: number;
   heroic_inspiration: boolean;
+  /** Default ruleset for the compendium browser. Editable by the owner only. */
+  ruleset: Ruleset;
   ability_scores: AbilityScores;
   saving_throws: SavingThrows;
   skills: Skills;
@@ -401,3 +416,57 @@ export type DrawerData =
   | { kind: 'inventory'; item: InventoryItem }
   | { kind: 'feature'; item: Feature }
   | { kind: 'condition'; item: ActiveCondition };
+
+export type CompendiumKind = 'spells' | 'equipment' | 'magic-items' | 'conditions';
+export type CompendiumCategory = 'spell' | 'weapon' | 'armor' | 'gear' | 'magic-item' | 'condition';
+
+/** One normalized entry from the D&D 5e API (SRD 5.1 or SRD 5.2). */
+export interface CompendiumEntry {
+  /** Unique key: `${ruleset}:${kind}:${index}`. */
+  key: string;
+  index: string;
+  name: string;
+  ruleset: Ruleset;
+  kind: CompendiumKind;
+  category: CompendiumCategory;
+  subtype: string;
+  source: string;
+  description: string;
+  url?: string;
+  // Spells
+  level?: number;
+  school?: string;
+  castingTime?: string;
+  range?: string;
+  components?: string;
+  duration?: string;
+  concentration?: boolean;
+  ritual?: boolean;
+  classes?: string[];
+  damage?: string;
+  damageType?: string;
+  roll?: 'attack' | 'save' | null;
+  higherLevels?: string;
+  // Equipment and magic items
+  weight?: number;
+  quantity?: number;
+  cost?: string;
+  properties?: string[];
+  damageDice?: string;
+  damageDiceTwoHanded?: string;
+  rangeNormal?: number | null;
+  rangeLong?: number | null;
+  acBase?: number | null;
+  acDexBonus?: boolean;
+  acMaxBonus?: number | null;
+  stealthDisadvantage?: boolean;
+  strMinimum?: number | null;
+  mastery?: Mastery | null;
+  magicBonus?: number | null;
+  rarity?: string;
+  attunement?: boolean;
+  // Conditions
+  conditionId?: string;
+  summary?: string;
+  effects?: string[];
+}

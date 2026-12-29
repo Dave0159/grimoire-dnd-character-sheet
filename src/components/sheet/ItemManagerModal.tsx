@@ -1,6 +1,6 @@
 'use client';
 
-import { Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
+import { BookOpenText, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
 import { ITEM_LABELS, type ItemKind } from '@/lib/items';
 import { EmptyHint } from './SheetBits';
 import { ModalShell } from './ModalShell';
@@ -18,9 +18,11 @@ interface Props {
   onAdd: () => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
+  /** Spells and inventory: open the dual 2024 / 2014 SRD compendium browser. */
+  onBrowse?: () => void;
 }
 
-export function ItemManagerModal({ kind, rows, onClose, onAdd, onEdit, onDelete }: Props) {
+export function ItemManagerModal({ kind, rows, onClose, onAdd, onEdit, onDelete, onBrowse }: Props) {
   const labels = ITEM_LABELS[kind];
   const title = `Manage ${labels.plural.charAt(0).toUpperCase()}${labels.plural.slice(1)}`;
 
@@ -56,10 +58,18 @@ export function ItemManagerModal({ kind, rows, onClose, onAdd, onEdit, onDelete 
         <button type="button" onClick={onClose} className="btn btn-ghost min-h-10">
           Close
         </button>
-        <button type="button" onClick={onAdd} className="btn btn-crimson min-h-10">
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {labels.add}
-        </button>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <button type="button" onClick={onAdd} className={onBrowse ? 'btn btn-outline min-h-10' : 'btn btn-crimson min-h-10'}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {onBrowse ? 'Create Custom' : labels.add}
+          </button>
+          {onBrowse ? (
+            <button type="button" onClick={onBrowse} className="btn btn-crimson min-h-10">
+              <BookOpenText className="h-4 w-4" aria-hidden="true" />
+              Browse Compendium
+            </button>
+          ) : null}
+        </div>
       </div>
     </ModalShell>
   );

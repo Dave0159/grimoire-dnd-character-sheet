@@ -28,6 +28,7 @@ create table if not exists public.characters (
   initiative_bonus int not null default 0,
   proficiency_bonus int not null default 2,
   heroic_inspiration boolean not null default false,
+  ruleset text not null default '2024' check (ruleset in ('2024', '2014')),
   ability_scores jsonb not null default '{"str":10,"dex":10,"con":10,"int":10,"wis":10,"cha":10}'::jsonb,
   saving_throws jsonb not null default '{}'::jsonb,
   skills jsonb not null default '{}'::jsonb,
@@ -45,6 +46,21 @@ create table if not exists public.characters (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Existing projects: add the ruleset column when it is missing.
+alter table public.characters add column if not exists ruleset text not null default '2024';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_ruleset_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_ruleset_check check (ruleset in ('2024', '2014'));
+  end if;
+end;
+$$;
 
 -- Keep updated_at honest even for direct owner updates.
 create or replace function public.touch_characters_updated_at()

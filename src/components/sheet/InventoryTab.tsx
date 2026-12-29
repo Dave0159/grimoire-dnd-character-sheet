@@ -6,6 +6,7 @@ import { asInt, clamp, encumbrance } from '@/lib/dnd';
 import type { Coins as CoinsType, InventoryCategory, InventoryItem } from '@/lib/types';
 import { INVENTORY_CATEGORY_LABELS, ITEM_LABELS } from '@/lib/items';
 import { EmptyHint } from './SheetBits';
+import { RulesetBadge } from './RulesetBits';
 import type { TabProps } from './tabTypes';
 
 type Filter = 'all' | InventoryCategory;
@@ -288,6 +289,7 @@ export function InventoryTab({ character, readOnly, onOpen, onManage, onChange }
                             {item.attuned ? (
                               <span className="chip !px-1.5 !py-0 !text-[8px] border-amber-300 bg-amber-50 text-amber-800">Attuned</span>
                             ) : null}
+                            <RulesetBadge ruleset={item.ruleset} />
                           </div>
                           <p className="mt-0.5 flex flex-wrap items-center gap-1 break-words text-[10px] leading-snug text-ink/45">
                             <Package className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />

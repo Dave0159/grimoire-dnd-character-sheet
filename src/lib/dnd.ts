@@ -389,6 +389,7 @@ export function blankCharacter(): Character {
     initiative_bonus: 0,
     proficiency_bonus: 2,
     heroic_inspiration: false,
+    ruleset: '2024',
     ability_scores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
     saving_throws: defaultSavingThrows(),
     skills: defaultSkills(),
@@ -470,7 +471,13 @@ function normalizeAction(input: unknown): ActionItem | null {
     tags: stringArray(input.tags),
     equipped: input.equipped === undefined ? true : Boolean(input.equipped),
     uses: normalizeUses(input.uses),
-    custom: isRecord(input.custom) ? { pactWeapon: Boolean(input.custom.pactWeapon) } : undefined,
+    custom: isRecord(input.custom)
+      ? {
+          pactWeapon: Boolean(input.custom.pactWeapon),
+          ...(typeof input.custom.inventoryId === 'string' && input.custom.inventoryId ? { inventoryId: input.custom.inventoryId } : {}),
+        }
+      : undefined,
+    ...(input.ruleset === '2024' || input.ruleset === '2014' ? { ruleset: input.ruleset } : {}),
   };
 }
 
@@ -508,7 +515,17 @@ function normalizeSpell(input: unknown): Spell | null {
   if (Array.isArray(input.higherLevels)) base.higherLevels = normalizeScalingList(input.higherLevels);
   if (Array.isArray(input.spellConditions)) base.spellConditions = normalizeConditionEffectList(input.spellConditions);
   if (input.libraryId) base.libraryId = String(input.libraryId);
+  if (input.ruleset === '2024' || input.ruleset === '2014') base.ruleset = input.ruleset;
   return base;
+}
+
+const WEAPON_ITEM_NAME =
+  /\b(?:sword|longsword|shortsword|greatsword|axe|battleaxe|greataxe|handaxe|dagger|javelin|mace|club|greatclub|quarterstaff|staff|sickle|spear|dart|darts|sling|blowgun|musket|pistol|whip|glaive|halberd|lance|pike|rapier|scimitar|trident|flail|maul|morningstar|warhammer|hammer|war pick|net|crossbow|longbow|shortbow|bow|blade|knife)\b/i;
+const ARMOR_ITEM_NAME = /\b(?:armor|armour|shield|shields|chain shirt|scale mail|ring mail|chain mail|breastplate|half plate|splint)\b/i;
+
+function isArmorOrWeaponItem(name: string, properties: string[], tags: string[]): boolean {
+  if (WEAPON_ITEM_NAME.test(name) || ARMOR_ITEM_NAME.test(name)) return true;
+  return [...properties, ...tags].some((tag) => /^(?:weapon|weapons|armor|armour|shield|shields)$/i.test(tag.trim()));
 }
 
 function normalizeInventoryItem(input: unknown): InventoryItem | null {
@@ -516,10 +533,19 @@ function normalizeInventoryItem(input: unknown): InventoryItem | null {
   const name = String(input.name ?? '').trim();
   if (!name) return null;
   const categories: InventoryItem['category'][] = ['equipment', 'backpack', 'attunement', 'other'];
+  const properties = stringArray(input.properties);
+  const tags = stringArray(input.tags);
+  const parsedCategory = categories.includes(input.category as InventoryItem['category'])
+    ? (input.category as InventoryItem['category'])
+    : 'backpack';
+  const masteryRaw = isRecord(input.mastery) ? input.mastery : null;
+  const mastery = masteryRaw && String(masteryRaw.name ?? '').trim()
+    ? { name: String(masteryRaw.name), description: String(masteryRaw.description ?? '') }
+    : null;
   return {
     id: String(input.id ?? uid()),
     name,
-    category: categories.includes(input.category as InventoryItem['category']) ? (input.category as InventoryItem['category']) : 'backpack',
+    category: isArmorOrWeaponItem(name, properties, tags) ? 'equipment' : parsedCategory,
     description: String(input.description ?? ''),
     quantity: Math.max(0, asInt(input.quantity, 1)),
     weight: Math.max(0, Number(input.weight) || 0),
@@ -527,10 +553,15 @@ function normalizeInventoryItem(input: unknown): InventoryItem | null {
     equipped: Boolean(input.equipped),
     attuned: Boolean(input.attuned),
     notes: String(input.notes ?? ''),
-    properties: stringArray(input.properties),
+    properties,
     source: String(input.source ?? ''),
-    tags: stringArray(input.tags),
+    tags,
     custom: isRecord(input.custom) ? { pactWeapon: Boolean(input.custom.pactWeapon) } : undefined,
+    ...(typeof input.damage === 'string' && input.damage ? { damage: input.damage } : {}),
+    ...(typeof input.damageType === 'string' && input.damageType ? { damageType: input.damageType } : {}),
+    ...(typeof input.range === 'string' && input.range ? { range: input.range } : {}),
+    ...(mastery ? { mastery } : input.mastery === null ? { mastery: null } : {}),
+    ...(input.ruleset === '2024' || input.ruleset === '2014' ? { ruleset: input.ruleset } : {}),
   };
 }
 
@@ -554,6 +585,7 @@ export function normalizeCharacter(input: unknown): Character {
   const base = blankCharacter();
   const raw = isRecord(input) ? input : {};
   const c: Character = { ...base };
+  c.ruleset = raw.ruleset === '2014' ? '2014' : '2024';
 
   for (const key of ['id', 'share_token', 'name', 'subtitle', 'gender', 'species', 'class_line'] as const) {
     if (typeof raw[key] === 'string' && raw[key]) c[key] = raw[key] as string;
@@ -631,6 +663,7 @@ export function normalizeCharacter(input: unknown): Character {
           custom: Boolean(item.custom),
           description: typeof item.description === 'string' ? item.description : undefined,
           effects: stringArray(item.effects),
+          ...(item.ruleset === '2024' || item.ruleset === '2014' ? { ruleset: item.ruleset } : {}),
         };
         if (item.level !== undefined) condition.level = clamp(asInt(item.level, 1), 1, 6);
         return [condition];

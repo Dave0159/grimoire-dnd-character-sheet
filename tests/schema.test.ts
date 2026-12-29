@@ -39,6 +39,12 @@ test('spell library is readable by everyone, writable only as homebrew by its ow
   assert.match(selectPolicy, /for select\s+to anon, authenticated\s+using \(true\)/i);
 });
 
+test('characters store a ruleset column that defaults to 2024 and only allows 2024 or 2014', () => {
+  assert.match(sql, /ruleset text not null default '2024' check \(ruleset in \('2024', '2014'\)\)/i);
+  assert.match(sql, /alter table public\.characters add column if not exists ruleset text not null default '2024';/i);
+  assert.match(sql, /add constraint characters_ruleset_check check \(ruleset in \('2024', '2014'\)\)/i);
+});
+
 test('anonymous visitors have no direct table privileges', () => {
   assert.match(sql, /revoke all on table public\.characters from public;/i);
   assert.match(sql, /revoke all on table public\.characters from anon;/i);

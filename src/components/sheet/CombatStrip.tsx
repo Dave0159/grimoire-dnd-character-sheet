@@ -5,6 +5,7 @@ import { formatMod, initiativeTotal } from '@/lib/dnd';
 import { combineBadges, conditionDisplayName, conditionSummary, remindersFor } from '@/lib/conditions';
 import type { Character, ConditionAnchor, Reminder } from '@/lib/types';
 import { ADBadge } from './SheetBits';
+import { RulesetBadge } from './RulesetBits';
 
 interface Props {
   character: Character;
@@ -110,6 +111,7 @@ export function CombatStrip({ character, reminders, readOnly, onOpenConditions, 
                         >
                           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {conditionDisplayName(condition)}
+                          <RulesetBadge ruleset={condition.ruleset} tone="inverse" />
                         </button>
                       ))}
                     </div>

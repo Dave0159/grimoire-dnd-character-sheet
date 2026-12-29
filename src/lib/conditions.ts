@@ -1,5 +1,5 @@
 import { clamp, uid } from './dnd';
-import type { ActiveCondition, ConditionDefinition, Reminder } from './types';
+import type { ActiveCondition, CompendiumEntry, ConditionDefinition, Reminder } from './types';
 
 /**
  * Rules text is based on the D&D 5e (2024) SRD 5.2 conditions.
@@ -218,18 +218,21 @@ export function exhaustionEffects(level: number): string[] {
 }
 
 export function conditionEffects(active: ActiveCondition): string[] {
-  if (active.conditionId === 'exhaustion') return exhaustionEffects(active.level ?? 1);
-  if (active.custom) return active.effects?.length ? active.effects : active.description ? [active.description] : [];
-  return findBuiltin(active.conditionId ?? active.id)?.effects ?? active.effects ?? [];
+  // 2014 Exhaustion uses the cached SRD 5.1 text. The 2024 version scales per level.
+  if (active.conditionId === 'exhaustion' && active.ruleset !== '2014') return exhaustionEffects(active.level ?? 1);
+  if (active.effects?.length) return active.effects;
+  if (active.custom) return active.description ? [active.description] : [];
+  return findBuiltin(active.conditionId ?? active.id)?.effects ?? [];
 }
 
 export function conditionSummary(active: ActiveCondition): string {
-  if (active.conditionId === 'exhaustion') {
+  if (active.conditionId === 'exhaustion' && active.ruleset !== '2014') {
     const level = clamp(active.level ?? 1, 1, 6);
     return `Level ${level}: −${2 * level} to D20 Tests and −${5 * level} ft. Speed.`;
   }
-  if (active.custom) return active.description || 'Custom condition.';
-  return findBuiltin(active.conditionId ?? active.id)?.summary ?? active.description ?? '';
+  if (active.description?.trim()) return active.description;
+  if (active.custom) return 'Custom condition.';
+  return findBuiltin(active.conditionId ?? active.id)?.summary ?? '';
 }
 
 export function conditionDisplayName(active: ActiveCondition): string {
@@ -240,6 +243,9 @@ export function conditionDisplayName(active: ActiveCondition): string {
 export function remindersFromConditions(conditions: ActiveCondition[]): Reminder[] {
   const reminders: Reminder[] = [];
   for (const active of conditions) {
+    if (active.custom) continue;
+    // The reminder rules follow the 2024 ruleset. Do not attach them to 2014 conditions.
+    if (active.ruleset === '2014') continue;
     if (active.conditionId === 'exhaustion' || active.id === 'exhaustion') {
       const level = clamp(active.level ?? 1, 1, 6);
       const reason = `Exhaustion level ${level}: −${2 * level} on all D20 Tests.`;
@@ -251,7 +257,6 @@ export function remindersFromConditions(conditions: ActiveCondition[]): Reminder
       );
       continue;
     }
-    if (active.custom) continue;
     const def = findBuiltin(active.conditionId ?? active.id);
     if (def) reminders.push(...def.reminders);
   }
@@ -284,9 +289,67 @@ export function removeCondition(conditions: ActiveCondition[], id: string): Acti
 
 export function setExhaustionLevel(conditions: ActiveCondition[], level: number): ActiveCondition[] {
   const safe = clamp(Math.trunc(Number(level) || 0), 0, 6);
+  const existing = conditions.find((c) => c.id === 'exhaustion' || c.conditionId === 'exhaustion');
   const without = conditions.filter((c) => c.id !== 'exhaustion' && c.conditionId !== 'exhaustion');
   if (safe === 0) return without;
-  return [...without, { id: 'exhaustion', conditionId: 'exhaustion', name: 'Exhaustion', level: safe }];
+  return [
+    ...without,
+    {
+      id: 'exhaustion',
+      conditionId: 'exhaustion',
+      name: 'Exhaustion',
+      level: safe,
+      ...(existing?.ruleset ? { ruleset: existing.ruleset } : {}),
+      ...(existing?.description ? { description: existing.description } : {}),
+      ...(existing?.effects?.length ? { effects: existing.effects } : {}),
+    },
+  ];
+}
+
+/** Add or remove an SRD condition from the compendium, keeping its ruleset text cached. */
+export function toggleCompendiumCondition(conditions: ActiveCondition[], entry: CompendiumEntry): ActiveCondition[] {
+  const id = entry.conditionId || entry.index;
+  if (!id) return conditions;
+  const existing = conditions.find((c) => c.conditionId === id || c.id === id);
+  if (id === 'exhaustion') {
+    if (existing) {
+      return conditions.map((c) =>
+        c === existing
+          ? {
+              ...c,
+              level: Math.min(6, (c.level ?? 1) + 1),
+              ruleset: entry.ruleset,
+              description: entry.summary ?? c.description ?? '',
+              effects: entry.effects?.length ? entry.effects : c.effects,
+            }
+          : c,
+      );
+    }
+    return [
+      ...conditions,
+      {
+        id: 'exhaustion',
+        conditionId: 'exhaustion',
+        name: entry.name || 'Exhaustion',
+        level: 1,
+        ruleset: entry.ruleset,
+        description: entry.summary ?? '',
+        effects: entry.effects ?? [],
+      },
+    ];
+  }
+  if (existing) return conditions.filter((c) => c !== existing);
+  return [
+    ...conditions,
+    {
+      id,
+      conditionId: id,
+      name: entry.name,
+      ruleset: entry.ruleset,
+      description: entry.summary ?? '',
+      effects: entry.effects ?? [],
+    },
+  ];
 }
 
 export function createCustomCondition(name: string, description: string, effectsText = ''): ActiveCondition | null {
