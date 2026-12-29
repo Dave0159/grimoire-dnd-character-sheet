@@ -12,7 +12,6 @@ import {
   Plus,
   Share2,
   Shield,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { Portrait } from '@/components/Portrait';
@@ -26,10 +25,9 @@ import {
   signOut,
   type AppUser,
 } from '@/lib/backend';
-import { sampleCharacter } from '@/lib/sample';
 import type { Character } from '@/lib/types';
 
-type BusyKind = 'blank' | 'sample' | null;
+type BusyKind = 'blank' | null;
 
 function formatDate(iso: string): string {
   const date = new Date(iso);
@@ -78,12 +76,11 @@ export default function DashboardPage() {
     };
   }, [router]);
 
-  async function create(kind: Exclude<BusyKind, null>) {
-    setBusy(kind);
+  async function create() {
+    setBusy('blank');
     setError('');
     try {
-      const draft = kind === 'sample' ? sampleCharacter() : {};
-      const saved = await createCharacter(draft);
+      const saved = await createCharacter({});
       router.push(`/characters/${saved.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the character.');
@@ -168,13 +165,9 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap lg:justify-end">
-            <button type="button" onClick={() => void create('blank')} disabled={busy !== null} className="btn btn-crimson min-h-11">
+            <button type="button" onClick={() => void create()} disabled={busy !== null} className="btn btn-crimson min-h-11">
               <Plus className="h-4 w-4" aria-hidden="true" />
               Create Blank Sheet
-            </button>
-            <button type="button" onClick={() => void create('sample')} disabled={busy !== null} className="btn btn-outline min-h-11 bg-white">
-              {busy === 'sample' ? <Sparkles className="h-4 w-4 animate-pulse" aria-hidden="true" /> : <Dices className="h-4 w-4" aria-hidden="true" />}
-              Try Sample Character
             </button>
             <Link href="/import" className="btn btn-outline min-h-11 bg-white">
               <FileUp className="h-4 w-4" aria-hidden="true" />
@@ -206,18 +199,17 @@ export default function DashboardPage() {
                 </span>
                 <h2 className="mt-5 font-display text-2xl font-semibold text-ink">Your folio is empty</h2>
                 <p className="mt-2 max-w-md text-sm leading-relaxed text-ink/65">
-                  Start with a blank sheet, load the Level 4 Goliath sample, or import a PDF character sheet. You can
-                  rename and adjust everything later.
+                  Start with a blank sheet or import a PDF character sheet. You can rename and adjust everything later.
                 </p>
                 <div className="mt-6 flex flex-col gap-2 sm:flex-row">
-                  <button type="button" onClick={() => void create('sample')} disabled={busy !== null} className="btn btn-crimson min-h-11">
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    Try the sample
-                  </button>
-                  <button type="button" onClick={() => void create('blank')} disabled={busy !== null} className="btn btn-outline min-h-11">
+                  <button type="button" onClick={() => void create()} disabled={busy !== null} className="btn btn-crimson min-h-11">
                     <Plus className="h-4 w-4" aria-hidden="true" />
-                    Start blank
+                    Create Blank Sheet
                   </button>
+                  <Link href="/import" className="btn btn-outline min-h-11">
+                    <FileUp className="h-4 w-4" aria-hidden="true" />
+                    Upload PDF Sheet
+                  </Link>
                 </div>
               </div>
             </div>

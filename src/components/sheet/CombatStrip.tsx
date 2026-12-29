@@ -65,55 +65,63 @@ export function CombatStrip({ character, reminders, readOnly, onOpenConditions, 
 
       <div className="ornate ornate-sm col-span-2 sm:col-span-1">
         <div className="ornate-inner h-full px-3 py-2.5">
-          <h2 className="section-title !text-[9px] !tracking-[0.14em]">Defenses</h2>
-          <dl className="mt-2 space-y-1.5">
-            {DEFENSES.map((defense) => {
-              const value = character.defenses[defense.key].trim();
-              return (
-                <div key={defense.key}>
-                  <dt className="text-[9px] font-bold uppercase tracking-[0.1em] text-ink/40">{defense.label}</dt>
-                  <dd className={`text-[11px] leading-snug ${value && value !== '—' ? 'text-ink/75' : 'text-ink/35'}`}>{value || '—'}</dd>
-                </div>
-              );
-            })}
-          </dl>
-        </div>
-      </div>
-
-      <div className="ornate ornate-sm col-span-2">
-        <div className="ornate-inner h-full px-3 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="section-title !text-[9px] !tracking-[0.14em]">Conditions</h2>
+            <h2 className="section-title !text-[9px] !tracking-[0.14em]">Defenses &amp; Conditions</h2>
             {readOnly ? (
               <span className="text-[10px] font-medium italic text-ink/40">View only</span>
             ) : (
               <button type="button" onClick={openConditions} className="btn btn-outline btn-sm min-h-8 border-dashed border-crimson/35 px-2.5 text-[10px]">
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                Add Active Conditions
+                Add Conditions
               </button>
             )}
           </div>
 
-          {character.conditions.length > 0 ? (
-            <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Active conditions">
-              {character.conditions.map((condition) => (
-                <button
-                  key={condition.id}
-                  type="button"
-                  onClick={() => onOpenCondition(condition.id)}
-                  title={`${conditionSummary(condition)} Click for full rules.`}
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-crimson-dark bg-crimson px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.06em] text-white shadow-sm transition-colors hover:bg-crimson-dark"
-                >
-                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {conditionDisplayName(condition)}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">
-              {readOnly ? 'No active conditions.' : 'No active conditions. Add one to track its effects and roll reminders.'}
-            </p>
-          )}
+          <table className="mt-2 w-full table-fixed border-collapse text-left">
+            <caption className="sr-only">Defenses and active conditions</caption>
+            <tbody className="divide-y divide-crimson/[0.08]">
+              {DEFENSES.map((defense) => {
+                const value = character.defenses[defense.key].trim();
+                return (
+                  <tr key={defense.key}>
+                    <th scope="row" className="w-[88px] py-1 pr-2 align-top text-[9px] font-bold uppercase tracking-[0.1em] text-ink/40">
+                      {defense.label}
+                    </th>
+                    <td className={`break-words py-1 pl-2 align-top text-[11px] leading-snug ${value && value !== '—' ? 'text-ink/75' : 'text-ink/35'}`}>
+                      {value || '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+              <tr>
+                <th scope="row" className="py-1.5 pr-2 align-top text-[9px] font-bold uppercase tracking-[0.1em] text-ink/40">
+                  Conditions
+                </th>
+                <td className="py-1.5 pl-2 align-top">
+                  {character.conditions.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5" aria-label="Active conditions">
+                      {character.conditions.map((condition) => (
+                        <button
+                          key={condition.id}
+                          type="button"
+                          onClick={() => onOpenCondition(condition.id)}
+                          title={`${conditionSummary(condition)} Click for full rules.`}
+                          className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-crimson-dark bg-crimson px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-white shadow-sm transition-colors hover:bg-crimson-dark"
+                        >
+                          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          {conditionDisplayName(condition)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-ink/45">
+                      {readOnly ? 'No active conditions.' : 'No active conditions. Add one to track its effects and roll reminders.'}
+                    </p>
+                  )}
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>

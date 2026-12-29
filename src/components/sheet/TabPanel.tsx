@@ -25,12 +25,12 @@ interface Props extends TabProps {
 
 export function TabPanel({ tab, onTabChange, ...tabProps }: Props) {
   return (
-    <section className="ornate" aria-label="Character sheet sections">
-      <div className="ornate-inner flex flex-col">
+    <section className="ornate h-[min(78vh,760px)] min-h-[460px]" aria-label="Character sheet sections">
+      <div className="ornate-inner flex min-h-0 flex-col">
         <div
           role="tablist"
           aria-label="Sheet sections"
-          className="no-scrollbar sticky top-0 z-20 flex gap-0.5 overflow-x-auto border-b border-crimson/20 bg-[#fffdf9]/95 px-2 pt-2 backdrop-blur-sm sm:px-3 lg:static lg:bg-transparent lg:backdrop-blur-none"
+          className="no-scrollbar flex shrink-0 gap-0.5 overflow-x-auto border-b border-crimson/20 bg-[#fffdf9]/95 px-2 pt-2 sm:px-3"
         >
           {TABS.map((item) => {
             const active = tab === item.id;
@@ -70,7 +70,7 @@ export function TabPanel({ tab, onTabChange, ...tabProps }: Props) {
           role="tabpanel"
           aria-labelledby={`tab-${tab}`}
           tabIndex={0}
-          className="p-3 focus-visible:outline-none sm:p-4"
+          className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 focus-visible:outline-none sm:p-4"
         >
           {tab === 'actions' ? <ActionsTab {...tabProps} /> : null}
           {tab === 'spells' ? <SpellsTab {...tabProps} /> : null}

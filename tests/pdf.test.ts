@@ -348,6 +348,177 @@ test('Shard Tabletop text export maps the sheet, spells, equipment, traits, and 
   assert.ok(result.warnings.some((warning) => /No filled AcroForm fields/i.test(warning)));
 });
 
+test('Character Craft 5.5e AcroForm export maps its generic form fields', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('character-craft.pdf')));
+  assert.equal(result.source, 'acroform');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Jonggun Park');
+  assert.equal(c.species, 'Human');
+  assert.equal(c.class_line, 'Pugilist (Ben Huffman) 4');
+  assert.equal(c.level, 4);
+  assert.equal(c.xp, 0);
+  assert.equal(c.proficiency_bonus, 2);
+  assert.equal(c.background.background, 'Farmer');
+  assert.equal(c.background.alignment, 'True Neutral');
+  assert.equal(c.background.size, 'Medium');
+  assert.equal(c.background.originFeat, 'Alert');
+  assert.deepEqual(c.ability_scores, { str: 21, dex: 15, con: 21, int: 11, wis: 11, cha: 15 });
+  assert.equal(c.current_hp, 68);
+  assert.equal(c.max_hp, 68);
+  assert.equal(c.ac, 12);
+  assert.equal(c.speed, 30);
+  assert.equal(c.initiative_bonus, 2, 'Initiative +4 minus DEX +2 is a +2 misc bonus');
+
+  assert.deepEqual(Object.entries(c.saving_throws).filter(([, entry]) => entry.proficient).map(([key]) => key).sort(), ['con', 'str']);
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['animal-handling', 'athletics', 'intimidation', 'nature'],
+  );
+  assert.equal(c.senses.passiveOverrides.perception, 10);
+  assert.equal(c.proficiencies.armor, 'Light Armor');
+  assert.equal(c.proficiencies.weapons, 'Simple Weapons, Improvised Weapons, Whip, Hand Crossbow');
+  assert.equal(c.proficiencies.tools, "Carpenter's Tools");
+  assert.equal(c.proficiencies.languages, 'Orc, Common');
+  assert.equal(c.inventory.coins.gp, 27);
+  assert.equal(c.inventory.items.length, 0, 'starting-equipment choices are not imported as owned items');
+
+  assert.ok(c.features.some((feature) => feature.category === 'class' && feature.name === 'Fisticuffs'));
+  assert.ok(c.features.some((feature) => feature.category === 'species' && feature.name === 'Resourceful'));
+  assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Grappler (Strength)'));
+  assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Alert'));
+  assert.match(c.features.find((feature) => feature.name === 'Resourceful')?.description ?? '', /Heroic Inspiration/);
+});
+
+test('Roll20 2024 text export maps stats, attacks, spells, inventory, and features', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('roll20.pdf')));
+  assert.equal(result.source, 'text');
+  const c = result.draft;
+
+  assert.equal(c.name, 'HEIMDLL');
+  assert.equal(c.species, 'Goliath');
+  assert.equal(c.class_line, 'Paladin 1');
+  assert.equal(c.background.background, 'Soldier');
+  assert.equal(c.background.alignment, 'Lawful Good');
+  assert.equal(c.level, 1);
+  assert.equal(c.xp, 0);
+  assert.equal(c.proficiency_bonus, 2);
+  assert.deepEqual(c.ability_scores, { str: 19, dex: 12, con: 16, int: 13, wis: 15, cha: 14 });
+  assert.equal(c.current_hp, 13);
+  assert.equal(c.max_hp, 13);
+  assert.equal(c.ac, 11);
+  assert.equal(c.speed, 35);
+  assert.equal(c.initiative_bonus, 0, 'Initiative +1 minus DEX +1 is a 0 misc bonus');
+
+  assert.deepEqual(Object.entries(c.saving_throws).filter(([, entry]) => entry.proficient).map(([key]) => key).sort(), ['cha', 'wis']);
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['athletics', 'intimidation', 'persuasion', 'religion'],
+  );
+  assert.equal(c.senses.passiveOverrides.perception, 12);
+  assert.equal(c.proficiencies.armor, 'Light Armor, Medium Armor, Heavy Armor, Shields');
+  assert.equal(c.proficiencies.weapons, 'Simple, Martial');
+  assert.equal(c.proficiencies.tools, 'Dice Set');
+  assert.equal(c.proficiencies.languages, 'Common, Deep Speech, Giant');
+
+  assert.deepEqual(c.actions.map((action) => action.name), ['Throw Holy Water', 'Unarmed Strike']);
+  assert.equal(c.actions[0].hitDc, 11);
+  assert.equal(c.actions[0].attackBonus, null);
+  assert.equal(c.actions[0].damage, '2d8');
+  assert.equal(c.actions[0].damageType, 'radiant');
+  assert.equal(c.actions[0].range, '20 ft.');
+  assert.match(c.actions[0].notes, /throwing a flask of Holy Water/);
+  assert.equal(c.actions[1].attackBonus, 6);
+  assert.equal(c.actions[1].damage, '5');
+  assert.equal(c.actions[1].damageType, 'bludgeoning');
+  assert.equal(c.actions[1].range, '5 ft.');
+  assert.match(c.actions[1].notes, /unarmed strike/);
+
+  assert.deepEqual(c.spells.items.map((spell) => `${spell.level}:${spell.name}`), ['1:Shield of Faith', '1:Bless']);
+  assert.equal(c.spells.ability, 'cha');
+  assert.equal(c.spells.items[0].castingTime, 'Bonus Action');
+  assert.equal(c.spells.items[0].range, '60 feet');
+  assert.equal(c.spells.items[0].components, 'V S M');
+  assert.equal(c.spells.items[0].concentration, true);
+  assert.match(c.spells.items[0].description, /shimmering field/);
+  assert.match(c.spells.items[1].description, /up to three creatures/);
+
+  assert.equal(c.inventory.items.length, 13);
+  const javelin = c.inventory.items.find((item) => item.name === 'Javelin');
+  assert.equal(javelin?.quantity, 6);
+  assert.equal(javelin?.weight, 2, '12 lbs total is 2 lbs per javelin');
+  const rations = c.inventory.items.find((item) => item.name === 'Rations');
+  assert.equal(rations?.quantity, 7);
+  assert.equal(rations?.weight, 2);
+  assert.equal(c.inventory.coins.gp, 59);
+
+  assert.equal(c.features.length, 8);
+  assert.ok(c.features.some((feature) => feature.category === 'class' && feature.name === 'Lay On Hands'));
+  assert.ok(c.features.some((feature) => feature.category === 'species' && feature.name === "Stone's Endurance (Stone Giant Ancestry)"));
+  assert.ok(c.features.some((feature) => feature.category === 'feat' && feature.name === 'Savage Attacker'));
+  assert.match(c.features.find((feature) => feature.name === 'Lay On Hands')?.description ?? '', /healing power/);
+  assert.match(c.background.backstory, /training for war/);
+});
+
+test('DiceCloud print maps positioned columns, actions, features, inventory, and coins', async () => {
+  const result = await parsePdfBytes(new Uint8Array(await fixture('dicecloud.pdf')));
+  assert.equal(result.source, 'text');
+  const c = result.draft;
+
+  assert.equal(c.name, 'Chen Hu');
+  assert.equal(c.gender, 'male');
+  assert.equal(c.species, 'Human');
+  assert.equal(c.class_line, 'Monk 1');
+  assert.equal(c.background.background, 'Acolyte');
+  assert.equal(c.background.alignment, 'Lawful Good');
+  assert.equal(c.level, 1);
+  assert.equal(c.proficiency_bonus, 2);
+  assert.deepEqual(c.ability_scores, { str: 15, dex: 16, con: 11, int: 17, wis: 17, cha: 13 });
+  assert.equal(c.current_hp, 8);
+  assert.equal(c.max_hp, 8);
+  assert.equal(c.ac, 16);
+  assert.equal(c.speed, 30);
+  assert.equal(c.initiative_bonus, 0);
+
+  assert.deepEqual(Object.entries(c.saving_throws).filter(([, entry]) => entry.proficient).map(([key]) => key).sort(), ['dex', 'str']);
+  assert.deepEqual(
+    Object.entries(c.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort(),
+    ['acrobatics', 'athletics', 'insight', 'religion'],
+  );
+  assert.equal(c.senses.passiveOverrides.perception, 13);
+  assert.equal(c.proficiencies.weapons, 'Simple Melee Weapons, Simple Ranged Weapons, Shortsword');
+  assert.equal(c.proficiencies.tools, "Brewer's Supplies");
+  assert.equal(c.proficiencies.languages, 'Common, Draconic, Dwarvish, Giant');
+
+  assert.deepEqual(c.actions.map((action) => action.name), ['Unarmed Strike/Monk Weapon', '2nd Unarmed Strike']);
+  assert.equal(c.actions[0].category, 'attack');
+  assert.equal(c.actions[0].attackBonus, 5);
+  assert.equal(c.actions[0].damage, '1d4+3');
+  assert.equal(c.actions[0].damageType, 'bludgeoning');
+  assert.equal(c.actions[1].category, 'bonus');
+  assert.equal(c.actions[1].attackBonus, 5);
+  assert.match(c.actions[1].notes, /one unarmed strike as a bonus action/);
+
+  assert.deepEqual(c.features.map((feature) => feature.name), ['Martial Arts', 'Shelter of the Faithful', 'Unarmored Defense']);
+  assert.match(c.features[0].description, /unarmed strikes and monk weapons/);
+  assert.match(c.features[1].description, /religious ceremonies/);
+  assert.match(c.features[2].description, /AC equals 16/);
+
+  assert.equal(c.inventory.items.length, 16);
+  const dagger = c.inventory.items.find((item) => item.name === 'Dagger');
+  assert.equal(dagger?.weight, 1);
+  assert.equal(dagger?.cost, '2 gp');
+  const torches = c.inventory.items.find((item) => item.name === 'Torches');
+  assert.equal(torches?.quantity, 10);
+  assert.equal(torches?.weight, 1);
+  assert.equal(torches?.cost, '1 sp');
+  const darts = c.inventory.items.find((item) => item.name === 'Darts');
+  assert.equal(darts?.quantity, 10);
+  assert.equal(darts?.weight, 0.25);
+  assert.equal(c.inventory.coins.gp, 15);
+  assert.equal(c.spells.items.length, 0);
+});
+
 test('empty AcroForm field list gives defaults and marks every area missing', () => {
   const result = mapAcroFields([]);
   assert.equal(result.source, 'acroform');

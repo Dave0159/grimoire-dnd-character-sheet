@@ -1,6 +1,6 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { mapAcroFields, mapPdfText, mapShardText, type AcroField } from './pdf';
+import { mapAcroFields, mapDiceCloudLayout, mapPdfText, mapRoll20Text, mapShardText, type AcroField, type PositionedText } from './pdf';
 import { enrichImportedSpells, normalizeLibraryList } from './spell-library';
 import phbSpellsJson from '../data/phb-spells.json';
 import type { ImportResult, SpellLibraryEntry } from './types';
@@ -254,6 +254,30 @@ function readAcroFields(form: ReturnType<PDFDocument['getForm']>): AcroField[] {
   return fields;
 }
 
+/** Read text together with page, x, and y position. Layout-based exports need the positions. */
+async function extractPositionedText(proxy: Awaited<ReturnType<typeof getDocumentProxy>>): Promise<PositionedText[]> {
+  const tokens: PositionedText[] = [];
+  for (let pageNumber = 1; pageNumber <= proxy.numPages; pageNumber += 1) {
+    const page = await proxy.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    for (const item of content.items) {
+      if (!('str' in item)) continue;
+      const text = String(item.str).replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      tokens.push({
+        page: pageNumber,
+        x: item.transform[4],
+        y: viewport.height - item.transform[5],
+        text,
+        width: item.width,
+        height: Math.abs(item.transform[3]) || item.height || 10,
+      });
+    }
+  }
+  return tokens;
+}
+
 /**
  * Parse a PDF buffer. Interactive AcroForm fields win; if none are filled,
  * fall back to raw text extraction for flattened sheets.
@@ -287,8 +311,9 @@ export async function parsePdfBytes(bytes: Uint8Array, library: SpellLibraryEntr
   }
 
   let text = '';
+  let proxy: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
   try {
-    const proxy = await getDocumentProxy(bytes);
+    proxy = await getDocumentProxy(bytes);
     // Keep per-page text and its line breaks. `mergePages: true` collapses all
     // whitespace (including newlines), which hides section headings from the
     // line-based parser below.
@@ -300,6 +325,14 @@ export async function parsePdfBytes(bytes: Uint8Array, library: SpellLibraryEntr
 
   if (!text.trim()) {
     throw new Error('No AcroForm fields or readable text were found. This looks like a scanned or image-only PDF. Try an interactive sheet, or enter the character manually.');
+  }
+
+  if (/dicecloud\.com\/character\//i.test(text) && proxy) {
+    return withLibrarySpells(mapDiceCloudLayout(await extractPositionedText(proxy), text), library);
+  }
+
+  if (/WEAPONS\s*&\s*DAMAGE\s*CANTRIPS/i.test(text) && /COMBAT REFERENCE/i.test(text)) {
+    return withLibrarySpells(mapRoll20Text(text), library);
   }
 
   if (/Shard\s+Tabletop/i.test(text) && /WEAPONS,\s*ARMOR\s*&\s*TOOLS/i.test(text)) {

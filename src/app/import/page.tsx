@@ -351,8 +351,9 @@ export default function ImportPage() {
           <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-crimson-dark">Upload PDF character sheet</p>
           <h1 className="mt-2 font-display text-3xl font-semibold leading-tight text-ink sm:text-4xl">Bring your paper sheet to life</h1>
           <p className="mt-3 text-sm leading-relaxed text-ink/65 sm:text-base">
-            Drop a PDF here. Grimoire reads filled AcroForm fields first. If the PDF is flattened or scanned text, it
-            tries to estimate values from the text instead. You review and fix everything before it is saved.
+            Drop a PDF here. Grimoire reads filled AcroForm fields first, including D&D Beyond and Character Craft
+            5.5e sheets. For Shard Tabletop, Roll20, and DiceCloud exports, it reads the PDF text instead. You review
+            and fix everything before it is saved.
           </p>
         </div>
 

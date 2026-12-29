@@ -2,14 +2,33 @@
 
 import { useState } from 'react';
 import { Settings2, Sparkles, Swords } from 'lucide-react';
-import { actionHit } from '@/lib/dnd';
+import { actionHit, formatMod, ordinal, spellStats } from '@/lib/dnd';
 import { combineBadges, remindersFor } from '@/lib/conditions';
-import type { ActionCategory } from '@/lib/types';
-import { ITEM_LABELS } from '@/lib/items';
-import { ADBadge, EmptyHint } from './SheetBits';
+import type { ActionCategory, ActionItem, Character, Feature, Spell, Uses } from '@/lib/types';
+import { FEATURE_CATEGORY_LABELS, ITEM_LABELS } from '@/lib/items';
+import { ADBadge, EmptyHint, RulesText } from './SheetBits';
 import type { TabProps } from './tabTypes';
 
 type Filter = 'all' | ActionCategory;
+type EntryKind = 'action' | 'spell' | 'feature';
+
+interface ActionEntry {
+  key: string;
+  id: string;
+  kind: EntryKind;
+  name: string;
+  category: ActionCategory;
+  typeLabel: string;
+  source: string;
+  attack: string;
+  range: string;
+  damage: string;
+  description: string;
+  notes: string;
+  mastery?: { name: string; description: string } | null;
+  uses?: Uses | null;
+  tags: string[];
+}
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -21,15 +40,163 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'limited', label: 'Limited Use' },
 ];
 
+const CATEGORY_ORDER: ActionCategory[] = ['attack', 'action', 'bonus', 'reaction', 'other', 'limited'];
+const CATEGORY_HEADINGS: Record<ActionCategory, string> = {
+  attack: 'Attacks',
+  action: 'Actions',
+  bonus: 'Bonus Actions',
+  reaction: 'Reactions',
+  other: 'Other Actions',
+  limited: 'Limited Use',
+};
+const CATEGORY_SHORT: Record<ActionCategory, string> = {
+  attack: 'Attack',
+  action: 'Action',
+  bonus: 'Bonus Action',
+  reaction: 'Reaction',
+  other: 'Other',
+  limited: 'Limited Use',
+};
+
+function normName(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function actionAttackLabel(action: ActionItem): string {
+  const hit = actionHit(action);
+  if (!hit || hit === '—') return '';
+  return /^DC/i.test(hit) ? hit : `Attack ${hit}`;
+}
+
+function actionEntry(action: ActionItem): ActionEntry {
+  return {
+    key: `action:${action.id}`,
+    id: action.id,
+    kind: 'action',
+    name: action.name,
+    category: action.category,
+    typeLabel: action.type || CATEGORY_SHORT[action.category],
+    source: action.source,
+    attack: actionAttackLabel(action),
+    range: action.range,
+    damage: action.damage ? `${action.damage}${action.damageType ? ` ${action.damageType}` : ''}` : '',
+    description: action.description || action.notes || '',
+    notes: action.description ? action.notes : '',
+    mastery: action.mastery,
+    uses: action.uses,
+    tags: action.tags,
+  };
+}
+
+function spellCategory(spell: Spell): ActionCategory | null {
+  const time = spell.castingTime.trim().toLowerCase();
+  if (/bonus action/.test(time)) return 'bonus';
+  if (/reaction/.test(time)) return 'reaction';
+  if (/\b1\s+action\b/.test(time) || time === 'action' || time === '1a') return 'action';
+  return null;
+}
+
+function spellAttackLabel(character: Character, spell: Spell): string {
+  const stats = spellStats(character);
+  if (spell.attackBonus != null) return `Attack ${formatMod(spell.attackBonus)}`;
+  if (spell.saveDc != null) return `DC ${spell.saveDc}`;
+  if (spell.roll === 'attack') return `Attack ${formatMod(stats.attack)}`;
+  if (spell.roll === 'save') return `DC ${stats.dc}`;
+  return '';
+}
+
+function spellEntry(character: Character, spell: Spell, category: ActionCategory): ActionEntry {
+  const levelLabel = spell.level === 0 ? 'Cantrip' : `${ordinal(spell.level)} Level`;
+  const details = [
+    spell.castingTime,
+    spell.duration,
+    spell.concentration ? 'Concentration' : '',
+    spell.ritual ? 'Ritual' : '',
+    spell.components ? `Components ${spell.components}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    key: `spell:${spell.id}`,
+    id: spell.id,
+    kind: 'spell',
+    name: spell.name,
+    category,
+    typeLabel: ['Spell', levelLabel, spell.school].filter(Boolean).join(' · '),
+    source: spell.source,
+    attack: spellAttackLabel(character, spell),
+    range: spell.range,
+    damage: spell.damage ? `${spell.damage}${spell.damageType ? ` ${spell.damageType}` : ''}` : '',
+    description: spell.description,
+    notes: details,
+    tags: spell.tags,
+  };
+}
+
+function featureCategory(feature: Feature): ActionCategory | null {
+  const tags = feature.tags.map((tag) => tag.toLowerCase());
+  if (tags.includes('bonus action')) return 'bonus';
+  if (tags.includes('reaction')) return 'reaction';
+  if (tags.includes('action')) return 'action';
+  if (tags.includes('attack')) return 'attack';
+  return null;
+}
+
+function featureEntry(feature: Feature, category: ActionCategory): ActionEntry {
+  return {
+    key: `feature:${feature.id}`,
+    id: feature.id,
+    kind: 'feature',
+    name: feature.name,
+    category,
+    typeLabel: `Feature · ${FEATURE_CATEGORY_LABELS[feature.category]}`,
+    source: feature.source,
+    attack: '',
+    range: '',
+    damage: '',
+    description: feature.description,
+    notes: '',
+    uses: feature.uses,
+    tags: feature.tags,
+  };
+}
+
 export function ActionsTab({ character, readOnly, reminders, onOpen, onManage }: TabProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const attackBadge = combineBadges(null, remindersFor(reminders, 'attack'));
-  const actions = character.actions.filter((action) => {
-    if (filter === 'all') return true;
-    if (filter === 'limited') return action.category === 'limited' || !!action.uses;
-    return action.category === filter;
-  });
   const attacksPerAction = character.features.some((feature) => /extra attack/i.test(feature.name)) ? 2 : 1;
+
+  const actionNames = new Set(character.actions.map((action) => normName(action.name)));
+  const spellNames = new Set(character.spells.items.map((spell) => normName(spell.name)));
+
+  const spellEntries = character.spells.items.flatMap((spell) => {
+    const category = spellCategory(spell);
+    if (!category || actionNames.has(normName(spell.name))) return [];
+    return [spellEntry(character, spell, category)];
+  });
+
+  const featureEntries = character.features.flatMap((feature) => {
+    const category = featureCategory(feature);
+    const name = normName(feature.name);
+    if (!category || actionNames.has(name) || spellNames.has(name)) return [];
+    return [featureEntry(feature, category)];
+  });
+
+  const allEntries = [...character.actions.map(actionEntry), ...spellEntries, ...featureEntries];
+  const entries = allEntries.filter((entry) => {
+    if (filter === 'all') return true;
+    if (filter === 'limited') return entry.category === 'limited' || !!entry.uses;
+    return entry.category === filter;
+  });
+
+  const groups =
+    filter === 'all'
+      ? CATEGORY_ORDER.map((category) => ({
+          key: category,
+          label: CATEGORY_HEADINGS[category],
+          entries: entries.filter((entry) => entry.category === category),
+        })).filter((group) => group.entries.length > 0)
+      : [{ key: filter, label: filter === 'limited' ? 'Limited Use' : CATEGORY_HEADINGS[filter], entries }];
 
   return (
     <div>
@@ -46,17 +213,17 @@ export function ActionsTab({ character, readOnly, reminders, onOpen, onManage }:
         ) : null}
       </div>
 
-      <div className="no-scrollbar -mx-1 mb-1 flex gap-1.5 overflow-x-auto px-1 pb-2" role="group" aria-label="Filter actions">
+      <div className="no-scrollbar -mx-1 mb-3 flex gap-3 overflow-x-auto border-b border-crimson/15 px-1" role="group" aria-label="Filter actions">
         {FILTERS.map((item) => (
           <button
             key={item.key}
             type="button"
             onClick={() => setFilter(item.key)}
             aria-pressed={filter === item.key}
-            className={`min-h-8 shrink-0 rounded-md border px-2.5 text-[10px] font-bold uppercase tracking-[0.08em] transition-colors ${
+            className={`min-h-9 shrink-0 whitespace-nowrap border-b-2 px-0.5 pb-1.5 text-[10px] font-extrabold uppercase tracking-[0.1em] transition-colors ${
               filter === item.key
-                ? 'border-crimson bg-crimson text-white'
-                : 'border-stone-200 bg-white/60 text-ink/55 hover:border-crimson/40 hover:text-crimson-dark'
+                ? 'border-crimson text-crimson-dark'
+                : 'border-transparent text-ink/50 hover:border-crimson/25 hover:text-ink'
             }`}
           >
             {item.label}
@@ -64,92 +231,108 @@ export function ActionsTab({ character, readOnly, reminders, onOpen, onManage }:
         ))}
       </div>
 
-      {actions.length === 0 ? (
+      {entries.length === 0 ? (
         <EmptyHint>
-          {character.actions.length === 0
+          {allEntries.length === 0
             ? readOnly
               ? 'No actions are listed on this sheet.'
               : 'No actions yet. Use Manage Custom to add a weapon attack, spell attack, or custom action.'
             : 'No actions match this filter.'}
         </EmptyHint>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-crimson/10">
-          <table className="w-full min-w-[560px] table-fixed border-collapse text-left md:min-w-0">
-            <caption className="sr-only">Actions and attacks. Select a name to open details.</caption>
-            <colgroup>
-              <col className="w-[29%]" />
-              <col className="w-[12%]" />
-              <col className="w-[11%]" />
-              <col className="w-[18%]" />
-              <col className="w-[30%]" />
-            </colgroup>
-            <thead>
-              <tr className="bg-[#fbf6ec]">
-                <th scope="col" className="border-b border-crimson/15 px-1.5 py-2 text-[9px] font-extrabold uppercase tracking-[0.1em] text-ink/45">Attack</th>
-                <th scope="col" className="border-b border-crimson/15 px-1.5 py-2 text-[9px] font-extrabold uppercase tracking-[0.1em] text-ink/45">Range</th>
-                <th scope="col" className="border-b border-crimson/15 px-1.5 py-2 text-[9px] font-extrabold uppercase tracking-[0.1em] text-ink/45">Hit / DC</th>
-                <th scope="col" className="border-b border-crimson/15 px-1.5 py-2 text-[9px] font-extrabold uppercase tracking-[0.1em] text-ink/45">Damage</th>
-                <th scope="col" className="border-b border-crimson/15 px-1.5 py-2 text-[9px] font-extrabold uppercase tracking-[0.1em] text-ink/45">Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-crimson/[0.08]">
-              {actions.map((action) => {
-                const isSpellAttack = /spell/i.test(action.type) || action.tags.some((tag) => /cantrip|spell/i.test(tag));
-                const Icon = isSpellAttack ? Sparkles : Swords;
-                const showBadge = action.category === 'attack' && attackBadge;
-                return (
-                  <tr
-                    key={action.id}
-                    onClick={() => onOpen('action', action.id)}
-                    className="cursor-pointer align-top transition-colors hover:bg-crimson-soft/40"
-                  >
-                    <td className="px-1.5 py-2 align-top">
-                      <div className="flex items-start gap-1.5">
-                        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-crimson-dark" aria-hidden="true" />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onOpen('action', action.id);
-                              }}
-                              className="break-words text-left font-display text-[13px] font-semibold leading-snug text-crimson-dark underline-offset-2 hover:underline"
-                            >
-                              {action.name}
-                            </button>
-                            {showBadge ? <ADBadge badge={attackBadge} /> : null}
+        <div className="space-y-4">
+          {groups.map((group) => (
+            <section key={group.key} aria-label={group.label}>
+              <h3 className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-crimson-dark">
+                {group.label}
+                <span className="font-semibold tracking-normal text-ink/35">({group.entries.length})</span>
+                <span className="h-px flex-1 bg-crimson/15" aria-hidden="true" />
+              </h3>
+
+              <ul className="mt-2 space-y-2">
+                {group.entries.map((entry) => {
+                  const Icon = entry.kind === 'spell' ? Sparkles : Swords;
+                  const showBadge = entry.kind === 'action' && entry.category === 'attack' && attackBadge;
+                  const remaining = entry.uses ? Math.max(0, entry.uses.max - entry.uses.used) : 0;
+                  return (
+                    <li key={entry.key}>
+                      <article
+                        onClick={() => onOpen(entry.kind, entry.id)}
+                        className="cursor-pointer rounded-lg border border-crimson/12 bg-white/75 px-3 py-3 transition-colors hover:border-crimson/35 hover:bg-crimson-soft/20"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+                          <div className="min-w-0 flex-1 basis-48">
+                            <div className="flex items-start gap-1.5">
+                              <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-crimson-dark" aria-hidden="true" />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      onOpen(entry.kind, entry.id);
+                                    }}
+                                    className="break-words text-left font-display text-[15px] font-semibold leading-snug text-crimson-dark underline-offset-2 hover:underline"
+                                  >
+                                    {entry.name}
+                                  </button>
+                                  {showBadge ? <ADBadge badge={attackBadge} /> : null}
+                                  {filter === 'limited' ? (
+                                    <span className="chip border-stone-200 bg-stone-50 !px-1.5 !py-0 !text-[8px] !tracking-[0.06em] text-ink/55">
+                                      {CATEGORY_SHORT[entry.category]}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <p className="mt-0.5 break-words text-[10px] leading-snug text-ink/45">
+                                  {[entry.typeLabel, entry.source].filter(Boolean).join(' · ') || '—'}
+                                </p>
+                              </div>
+                            </div>
                           </div>
-                          <p className="mt-0.5 break-words text-[10px] leading-snug text-ink/45">
-                            {[action.type || null, action.equipped ? null : 'Unequipped', action.custom?.pactWeapon ? 'Pact Weapon' : null]
-                              .filter(Boolean)
-                              .join(' · ') || '—'}
-                          </p>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {entry.range ? (
+                              <span className="rounded border border-crimson/15 bg-[#fbf6ec] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.06em] text-ink/65">
+                                Range {entry.range}
+                              </span>
+                            ) : null}
+                            {entry.attack ? (
+                              <span className="rounded border border-crimson/15 bg-[#fbf6ec] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.06em] text-ink">
+                                {entry.attack}
+                              </span>
+                            ) : null}
+                            {entry.damage ? (
+                              <span className="rounded border border-crimson/15 bg-[#fbf6ec] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.06em] text-ink/65">
+                                {entry.damage}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="break-words px-1.5 py-2 align-top text-[11px] leading-snug text-ink/70">{action.range || '—'}</td>
-                    <td className="whitespace-nowrap px-1.5 py-2 align-top text-xs font-extrabold text-ink">{actionHit(action)}</td>
-                    <td className="px-1.5 py-2 align-top">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="whitespace-nowrap text-xs font-bold text-ink">{action.damage || '—'}</span>
-                        {action.damage ? <Icon className="h-3 w-3 shrink-0 text-ink/35" aria-hidden="true" /> : null}
-                      </div>
-                      {action.damageType ? <p className="mt-0.5 break-words text-[10px] leading-snug text-ink/45">{action.damageType}</p> : null}
-                    </td>
-                    <td className="px-1.5 py-2 align-top">
-                      <p className="line-clamp-3 break-words text-[11px] leading-snug text-ink/60">{action.notes || action.description || '—'}</p>
-                      {action.uses ? (
-                        <span className="mt-1 inline-block text-[10px] font-bold text-crimson-dark">
-                          {Math.max(0, action.uses.max - action.uses.used)} / {action.uses.max} uses
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+
+                        {entry.description ? <RulesText text={entry.description} className="mt-2 !text-[12.5px]" /> : null}
+
+                        {entry.mastery ? (
+                          <p className="mt-2 text-[11px] leading-relaxed text-ink/65">
+                            <strong className="font-semibold text-ink">{entry.mastery.name}:</strong> {entry.mastery.description}
+                          </p>
+                        ) : null}
+
+                        {entry.notes && entry.notes !== entry.description ? (
+                          <p className="mt-2 break-words text-[10px] leading-relaxed text-ink/50">{entry.notes}</p>
+                        ) : null}
+
+                        {entry.uses ? (
+                          <p className="mt-2 text-[10px] font-bold text-crimson-dark">
+                            {remaining} / {entry.uses.max} uses · Regains on {entry.uses.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
+                          </p>
+                        ) : null}
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </div>
       )}
     </div>

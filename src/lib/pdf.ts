@@ -15,6 +15,7 @@ import {
 } from './dnd';
 import type {
   AbilityKey,
+  ActionCategory,
   ActionItem,
   Character,
   Feature,
@@ -29,6 +30,16 @@ export interface AcroField {
   name: string;
   value: string;
   checked?: boolean;
+}
+
+/** One text token with its position on a PDF page. Used by layout-based readers. */
+export interface PositionedText {
+  page: number;
+  x: number;
+  y: number;
+  text: string;
+  width?: number;
+  height?: number;
 }
 
 interface Section {
@@ -377,27 +388,32 @@ function parseDdbActions(reader: Reader): ActionItem[] {
   if (![...map.keys()].some((key) => key.startsWith('wpn'))) return [];
   const get = (name: string) => clean(map.get(norm(name)));
   const result: ActionItem[] = [];
+  const categories: ActionCategory[] = ['attack', 'action', 'bonus', 'reaction', 'other', 'limited'];
 
   for (let i = 1; i <= 20; i += 1) {
     const name = get(`Wpn Name ${i}`) || (i === 1 ? get('Wpn Name') : '');
     if (!name) continue;
     const attackBonus = firstInt(get(`Wpn${i} AtkBonus`));
+    const hitDc = firstInt(get(`Wpn${i} HitDc`));
+    const categoryRaw = get(`Wpn${i} Category`).toLowerCase() as ActionCategory;
+    const category = categories.includes(categoryRaw) ? categoryRaw : 'attack';
     const damageRaw = get(`Wpn${i} Damage`);
     const notesRaw = get(`Wpn Notes ${i}`);
+    const rangeRaw = get(`Wpn${i} Range`);
     const rangeMatch = notesRaw.match(/Range\s*\(([^)]+)\)/i);
-    const damageMatch = damageRaw.match(/^(\d+d\d+(?:\s*[+-]\s*\d+)?)\s*(.*)$/i);
+    const damageMatch = damageRaw.match(/^(\d+(?:d\d+)?(?:\s*[+-]\s*\d+)?)\s*(.*)$/i);
     const damageType = damageMatch ? damageMatch[2].trim() : '';
     const notes = notesRaw.replace(/,?\s*Range\s*\([^)]+\)/i, '').replace(/^,\s*|,\s*$/g, '').trim();
 
     result.push({
       id: uid(),
       name,
-      category: 'attack',
-      type: 'Attack (imported)',
+      category,
+      type: get(`Wpn${i} Type`) || (category === 'attack' ? 'Attack (imported)' : 'Imported'),
       attackBonus: attackBonus ?? null,
       bonusOverride: null,
-      range: formatRangeValue(rangeMatch?.[1] ?? ''),
-      hitDc: null,
+      range: formatRangeValue(rangeMatch?.[1] ?? rangeRaw),
+      hitDc: hitDc ?? null,
       damage: damageMatch ? damageMatch[1].replace(/\s+/g, '') : damageRaw,
       damageType: damageType && damageType.length <= 30 ? damageType : '',
       notes,
@@ -517,7 +533,7 @@ function parseDdbInventory(reader: Reader): InventoryItem[] {
       description: '',
       quantity,
       weight,
-      cost: '',
+      cost: get(`Eq Cost${i}`),
       equipped: false,
       attuned: false,
       notes: '',
@@ -1401,6 +1417,909 @@ export function mapShardText(text: string): ImportResult {
   return mapWithReader(reader);
 }
 
+// ---------------------------------------------------------------------------
+// Character Craft 5.5e export: AcroForm fields with generic widget names.
+// ---------------------------------------------------------------------------
+
+const CC_SKILL_FIELDS: { prefix: string; name: string; ability: AbilityKey }[] = [
+  { prefix: 'ac', name: 'Acrobatics', ability: 'dex' },
+  { prefix: 'ah', name: 'Animal Handling', ability: 'wis' },
+  { prefix: 'arc', name: 'Arcana', ability: 'int' },
+  { prefix: 'ath', name: 'Athletics', ability: 'str' },
+  { prefix: 'dec', name: 'Deception', ability: 'cha' },
+  { prefix: 'his', name: 'History', ability: 'int' },
+  { prefix: 'ins', name: 'Insight', ability: 'wis' },
+  { prefix: 'intimidation', name: 'Intimidation', ability: 'cha' },
+  { prefix: 'inve', name: 'Investigation', ability: 'int' },
+  { prefix: 'me', name: 'Medicine', ability: 'wis' },
+  { prefix: 'na', name: 'Nature', ability: 'int' },
+  { prefix: 'perc', name: 'Perception', ability: 'wis' },
+  { prefix: 'perf', name: 'Performance', ability: 'cha' },
+  { prefix: 'persuasion', name: 'Persuasion', ability: 'cha' },
+  { prefix: 'rel', name: 'Religion', ability: 'int' },
+  { prefix: 'soh', name: 'Sleight of Hand', ability: 'dex' },
+  { prefix: 'ste', name: 'Stealth', ability: 'dex' },
+  { prefix: 'sur', name: 'Survival', ability: 'wis' },
+];
+
+const SAVE_FIELD_NAMES: Record<AbilityKey, string> = {
+  str: 'Strength',
+  dex: 'Dexterity',
+  con: 'Constitution',
+  int: 'Intelligence',
+  wis: 'Wisdom',
+  cha: 'Charisma',
+};
+
+const SAVE_FIELD_ABBR: Record<AbilityKey, string> = {
+  str: 'Str',
+  dex: 'Dex',
+  con: 'Con',
+  int: 'Int',
+  wis: 'Wis',
+  cha: 'Cha',
+};
+
+function stripEdition(value: string | undefined): string {
+  return clean(value).replace(/\s*\[[^\]]*\]\s*$/, '').trim();
+}
+
+function titleCaseWords(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (letter) => letter.toUpperCase())
+    .replace(/\b(Of|The|And|In|On|At|To|For)\b/g, (word) => word.toLowerCase());
+}
+
+function titleCaseName(value: string): string {
+  return value
+    .split(/([ -])/)
+    .map((part) => (/^[a-z]/.test(part) ? part[0].toUpperCase() + part.slice(1) : part))
+    .join('');
+}
+
+function normalizeAlignment(value: string): string {
+  return clean(value).replace(/\b(good|neutral|evil|chaotic|lawful|true|unaligned)\b/gi, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+}
+
+function checkedValue(field: AcroField | undefined): boolean | undefined {
+  if (!field) return undefined;
+  if (typeof field.checked === 'boolean') return field.checked;
+  const value = clean(field.value).toLowerCase();
+  if (['true', 'yes', 'on', '1', 'x', 'p', 'y', '•', '✓', '✔'].includes(value)) return true;
+  if (['false', 'no', 'off', '0', '', '-', '--', '—'].includes(value)) return false;
+  return undefined;
+}
+
+function isCharacterCraftFields(fields: AcroField[]): boolean {
+  const keys = new Set(fields.map((field) => norm(field.name)));
+  return ['strval', 'dexval', 'conval', 'currenthp', 'maxhp', 'classfeatures1'].every((key) => keys.has(key));
+}
+
+function makeCharacterCraftFields(input: AcroField[]): AcroField[] {
+  const fields: AcroField[] = [];
+  const add = (name: string, value: string | number | undefined | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) fields.push({ name, value: text });
+  };
+  const raw = new Map<string, AcroField>();
+  for (const field of input) raw.set(norm(field.name), field);
+  const get = (name: string): string => clean(raw.get(norm(name))?.value);
+  const getRaw = (name: string): string => (raw.get(norm(name))?.value ?? '').replace(/\r/g, '').trim();
+  const getChecked = (name: string): boolean | undefined => checkedValue(raw.get(norm(name)));
+
+  const name = get('name');
+  if (name) add('CharacterName', name);
+  const species = stripEdition(get('species'));
+  if (species) add('Species', species);
+  const background = stripEdition(get('background'));
+  if (background) add('Background', background);
+  const alignment = get('alignment');
+  if (alignment) add('Alignment', normalizeAlignment(alignment));
+  const level = firstInt(get('level'));
+  const classValue = stripEdition(get('class'));
+  if (classValue) add('ClassLevel', level && !/\d/.test(classValue) ? `${classValue} ${level}` : classValue);
+  if (level !== undefined) add('Level', level);
+  const xp = firstInt(get('xp'));
+  if (xp !== undefined) add('XP', xp);
+  const pb = firstInt(get('prof_bonus')) ?? proficiencyBonus(level ?? 1);
+  add('Proficiency Bonus', pb);
+  const speed = firstInt(get('speed'));
+  if (speed !== undefined) add('Speed', speed);
+  const initiative = firstInt(get('initiative'));
+  if (initiative !== undefined) add('Initiative', initiative);
+  const ac = firstInt(get('armorclass'));
+  if (ac !== undefined) add('AC', ac);
+  const maxHp = firstInt(get('max_hp'));
+  const currentHp = firstInt(get('current_hp'));
+  const tempHp = firstInt(get('temp_hp'));
+  if (maxHp !== undefined) add('MaxHP', maxHp);
+  if (currentHp !== undefined) add('HPCurrent', currentHp);
+  if (tempHp !== undefined) add('TempHP', tempHp);
+  const passive = firstInt(get('passive_perception'));
+  if (passive !== undefined) add('Passive Perception', passive);
+  const size = get('size');
+  if (size) add('Size', size);
+  const languages = get('languages');
+  if (languages) add('Languages', languages.replace(/\s*\n\s*/g, ', '));
+
+  const scores: Partial<Record<AbilityKey, number>> = {};
+  for (const def of ABILITIES) {
+    const score = firstInt(get(`${def.key}_val`));
+    if (score === undefined || score < 1 || score > 40) continue;
+    scores[def.key] = score;
+    add(def.key.toUpperCase(), score);
+    const save = firstInt(get(`${def.key}_save_val`));
+    const saveProf = getChecked(`${def.key}_save_check`);
+    if (save === undefined) continue;
+    add(`ST ${def.label}`, save);
+    if (saveProf !== undefined) {
+      const expected = abilityModifier(score) + (saveProf ? pb : 0);
+      if (save === expected) add(`${SAVE_FIELD_ABBR[def.key]}Prof`, saveProf ? 'true' : 'false');
+    }
+  }
+
+  for (const skill of CC_SKILL_FIELDS) {
+    const total = firstInt(get(`${skill.prefix}_text`));
+    const prof = getChecked(`${skill.prefix}_check`);
+    if (total === undefined && prof === undefined) continue;
+    if (total !== undefined) add(`Skill ${skill.name}`, total);
+    if (total !== undefined && prof !== undefined) {
+      const score = scores[skill.ability] ?? 10;
+      const expected = abilityModifier(score) + (prof ? pb : 0);
+      if (total === expected) add(`${skill.name} Prof`, prof ? 'true' : 'false');
+    } else if (prof !== undefined) {
+      add(`${skill.name} Prof`, prof ? 'true' : 'false');
+    }
+  }
+
+  const armor: string[] = [];
+  if (getChecked('la_check')) armor.push('Light Armor');
+  if (getChecked('ma_check')) armor.push('Medium Armor');
+  if (getChecked('ha_check')) armor.push('Heavy Armor');
+  if (getChecked('shield_check') || getChecked('has_shield')) armor.push('Shields');
+  if (armor.length) add('Armor', armor.join(', '));
+  const weapons = get('weap_prof');
+  if (weapons) add('Weapons', weapons.replace(/\s*\n\s*/g, ', '));
+  const tools = get('tools_prof');
+  if (tools) add('Tools', tools.replace(/\s*\n\s*/g, ', '));
+
+  for (let i = 1; i <= 6; i += 1) {
+    const actionName = get(`damage_name_${i}`);
+    if (!actionName) continue;
+    add(i === 1 ? 'Wpn Name' : `Wpn Name ${i}`, actionName);
+    const atk = get(`damage_atk_${i}`);
+    if (/dc/i.test(atk)) add(`Wpn${i} HitDc`, firstInt(atk));
+    else add(`Wpn${i} AtkBonus`, firstInt(atk));
+    add(`Wpn${i} Damage`, get(`damage_val_type_${i}`));
+    add(`Wpn Notes ${i}`, get(`damage_notes_${i}`));
+  }
+
+  let spellIndex = 0;
+  for (let i = 1; i <= 30; i += 1) {
+    const spellName = get(`spell_text_${i}`);
+    if (!spellName) continue;
+    add(`spellName${spellIndex}`, spellName);
+    const levelRaw = get(`spell_level_${i}`);
+    add(`spellLevel${spellIndex}`, /cantrip/i.test(levelRaw) ? 0 : clamp(firstInt(levelRaw) ?? 1, 0, 9));
+    add(`spellCastingTime${spellIndex}`, get(`cast_time_text_${i}`));
+    add(`spellRange${spellIndex}`, get(`range_text_${i}`));
+    add(`spellDescription${spellIndex}`, get(`spell_notes_text_${i}`));
+    const flags: string[] = [];
+    if (getChecked(`spell_c_${i}`)) flags.push('Concentration');
+    if (getChecked(`spell_r_${i}`)) flags.push('Ritual');
+    add(`spellDuration${spellIndex}`, flags.join(', '));
+    if (getChecked(`spell_m_${i}`)) add(`spellComponents${spellIndex}`, 'M');
+    spellIndex += 1;
+  }
+  const spellAbility = get('spellcasting_ability').match(/\b(STR|DEX|CON|INT|WIS|CHA)\b/i)?.[1];
+  if (spellAbility) add('Spellcasting Ability', spellAbility);
+
+  const classFeatures = [getRaw('class_features_1'), getRaw('class_features_2')]
+    .flatMap((value) => value.split('\n').map((line) => clean(line)).filter(Boolean));
+  if (classFeatures.length) add('Class Features', classFeatures.join('\n'));
+  const speciesTraits = getRaw('species_traits');
+  if (speciesTraits) add('Species Traits', speciesTraits);
+  const featLines = getRaw('feats')
+    .split('\n')
+    .map((line) => stripEdition(line.replace(/^Origin:\s*/i, '')))
+    .filter(Boolean);
+  if (featLines.length) add('Feats', featLines.join('\n'));
+  const originFeat = getRaw('feats').match(/Origin:\s*([^\n]+)/i)?.[1];
+  if (originFeat) add('Origin Feat', stripEdition(originFeat));
+
+  const appearance = getRaw('appearance');
+  if (appearance) add('Appearance', appearance);
+  const bio = getRaw('bio');
+  if (bio) add('Backstory', bio);
+
+  const equipment = getRaw('equipment');
+  if (equipment && !/^You start with|Alternatively/mi.test(equipment)) {
+    let eqIndex = 0;
+    for (const line of equipment.split('\n').map((value) => clean(value)).filter(Boolean)) {
+      if (/^\(?[a-c]\)?\s/i.test(line)) continue;
+      add(`Eq Name${eqIndex}`, line);
+      add(`Eq Qty${eqIndex}`, 1);
+      eqIndex += 1;
+    }
+  }
+
+  for (const coin of ['cp', 'sp', 'ep', 'gp', 'pp'] as const) {
+    const value = firstInt(get(coin));
+    if (value !== undefined) add(coin.toUpperCase(), value);
+  }
+
+  return fields;
+}
+
+// ---------------------------------------------------------------------------
+// Roll20 2024 character sheet export (flattened text).
+// ---------------------------------------------------------------------------
+
+function parseRoll20Actions(lines: string[], add: (name: string, value: string | number | undefined | null) => void): void {
+  const start = lines.findIndex((line, index) => line === 'ATTACKS' && /^NAME\s+ATK\/DC/i.test(lines[index + 1] ?? ''));
+  if (start < 0) return;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^(WEAPON MASTERIES|ACTIONS|BONUS ACTIONS|REACTIONS|DEFENSES, SENSES)/i.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const body = lines.slice(start + 2, end);
+  const rowRe = /^(.{2,60}?)\s+(?:([+-]\d{1,2})|(?:STR|DEX|CON|INT|WIS|CHA)\s+(\d{1,2}))\s+(\d+(?:d\d+)?(?:\s*[+-]\s*\d+)?)\s+([A-Za-z]+)(?:\s+(\d+(?:\/\d+)?\s*ft\.?))?(?:\s+(.*))?$/i;
+  const rows: { name: string; bonus?: string; dc?: string; damage: string; type: string; range: string; notes: string }[] = [];
+  let current: (typeof rows)[number] | null = null;
+  for (const line of body) {
+    const match = line.match(rowRe);
+    if (match) {
+      current = {
+        name: clean(match[1]),
+        bonus: match[2],
+        dc: match[3],
+        damage: match[4].replace(/\s+/g, ''),
+        type: clean(match[5]),
+        range: clean(match[6] ?? ''),
+        notes: clean(match[7] ?? ''),
+      };
+      rows.push(current);
+    } else if (current) {
+      current.notes = clean(`${current.notes} ${line}`);
+    }
+  }
+  rows.forEach((row, index) => {
+    const i = index + 1;
+    add(i === 1 ? 'Wpn Name' : `Wpn Name ${i}`, row.name);
+    add(`Wpn${i} AtkBonus`, row.bonus);
+    add(`Wpn${i} HitDc`, row.dc);
+    add(`Wpn${i} Damage`, `${row.damage} ${row.type}`);
+    add(`Wpn${i} Range`, row.range);
+    add(`Wpn Notes ${i}`, row.notes);
+    add(`Wpn${i} Category`, 'attack');
+    add(`Wpn${i} Type`, 'Attack (imported)');
+  });
+}
+
+function parseRoll20Spells(lines: string[], add: (name: string, value: string | number | undefined | null) => void): void {
+  const start = lines.indexOf('CANTRIPS & SPELLS');
+  if (start < 0) return;
+  let index = start + 1;
+  let spellIndex = 0;
+  while (index < lines.length) {
+    const row = lines[index].match(/^(\d+|Cantrip)\s+(.+)$/i);
+    if (!row) {
+      if (/^(CHA|INT|WIS)\s+Spellcasting/.test(lines[index])) break;
+      index += 1;
+      continue;
+    }
+    const level = /cantrip/i.test(row[1]) ? 0 : clamp(Number(row[1]), 0, 9);
+    const name = clean(row[2]);
+    const detail = lines[index + 1] ?? '';
+    const detailMatch = detail.match(/^(.+?)\s+(\d+\s*(?:feet|ft\.?|miles?)|Self|Touch|Special)\s+((?:V|S|M|,|\s)+)$/i);
+    if (name.length < 2) {
+      index += 1;
+      continue;
+    }
+    add(`spellName${spellIndex}`, name);
+    add(`spellLevel${spellIndex}`, level);
+    if (detailMatch) {
+      add(`spellCastingTime${spellIndex}`, clean(detailMatch[1]));
+      add(`spellRange${spellIndex}`, clean(detailMatch[2]));
+      add(`spellComponents${spellIndex}`, clean(detailMatch[3]).replace(/\s+/g, ' '));
+    }
+    index += 2;
+    if (/^[RC\s]+$/i.test(lines[index] ?? '')) index += 1;
+    const description: string[] = [];
+    while (index < lines.length && !/^(\d+|Cantrip)\s+\S/i.test(lines[index]) && !/^(CHA|INT|WIS)\s+Spellcasting/.test(lines[index]) && !/^SPELL SLOTS$/i.test(lines[index])) {
+      description.push(lines[index]);
+      index += 1;
+    }
+    add(`spellDescription${spellIndex}`, clean(description.join(' ')));
+    spellIndex += 1;
+  }
+}
+
+function parseRoll20Features(lines: string[], add: (name: string, value: string | number | undefined | null) => void): void {
+  const featureStart = lines.lastIndexOf('CLASS FEATURES');
+  if (featureStart < 0) return;
+  const sections: Record<string, string> = { 'CLASS FEATURES': 'class', 'SPECIES TRAITS': 'species', 'OTHER FEATURES': 'feat' };
+  let category = 'class';
+  let currentName = '';
+  let currentDescription: string[] = [];
+  const features: { name: string; category: string; description: string }[] = [];
+  const flush = () => {
+    if (currentName) features.push({ name: currentName, category, description: clean(currentDescription.join(' ')) });
+    currentName = '';
+    currentDescription = [];
+  };
+  for (let i = featureStart; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (sections[line]) {
+      flush();
+      category = sections[line];
+      continue;
+    }
+    const heading = line.match(/^(.+?)\s+\((Paladin|Goliath|Feat)\)$/);
+    if (heading) {
+      flush();
+      currentName = clean(heading[1]);
+      continue;
+    }
+    if (currentName) {
+      if (line === currentName) continue;
+      currentDescription.push(line);
+    }
+  }
+  flush();
+  if (!features.length) return;
+  const blocks: string[] = [];
+  const headings: Record<string, string> = { class: '=== CLASS FEATURES ===', species: '=== SPECIES TRAITS ===', feat: '=== FEATS ===' };
+  let lastCategory = '';
+  for (const feature of features) {
+    if (feature.category !== lastCategory) {
+      blocks.push(headings[feature.category]);
+      lastCategory = feature.category;
+    }
+    blocks.push(`* ${feature.name} • Roll20`);
+    if (feature.description) blocks.push(feature.description);
+  }
+  add('FeaturesTraits1', blocks.join('\n'));
+}
+
+/** Map text from a Roll20 2024 character sheet export. Every field stays "Needs check" for review. */
+export function mapRoll20Text(rawText: string): ImportResult {
+  const fields: AcroField[] = [];
+  const add = (name: string, value: string | number | undefined | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) fields.push({ name, value: text });
+  };
+  const text = rawText.replace(/\r/g, '');
+  const lines = text.split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const skillNames = new Map(SKILLS.map((skill) => [norm(skill.name), skill]));
+
+  const nameIndex = lines.indexOf('NAME');
+  if (nameIndex > 0) add('CharacterName', lines[nameIndex - 1]);
+  const backgroundIndex = lines.indexOf('BACKGROUND');
+  if (backgroundIndex > 0) add('Background', lines[backgroundIndex - 1]);
+  const classIndex = lines.findIndex((line, index) => line === 'CLASS' && index > backgroundIndex);
+  if (classIndex > 0) {
+    add('ClassLevel', lines[classIndex - 1]);
+    if (lines[classIndex + 1]) add('Species', lines[classIndex + 1]);
+  }
+  const levelIndex = lines.indexOf('LEVEL');
+  if (levelIndex > 0) add('Level', firstInt(lines[levelIndex - 1]));
+  const xpIndex = lines.indexOf('XP');
+  if (xpIndex > 0) add('XP', firstInt(lines[xpIndex - 1]));
+  const armorIndex = lines.findIndex((line, index) => line === 'ARMOR' && lines[index + 1] === 'CLASS' && index > xpIndex);
+  if (armorIndex >= 0) add('AC', firstInt(lines[armorIndex + 2]));
+  const pbIndex = lines.indexOf('PROFICIENCY BONUS');
+  if (pbIndex >= 0) add('Proficiency Bonus', firstInt(lines[pbIndex + 1]));
+
+  const hpIndex = lines.indexOf('HIT POINTS');
+  const hitDiceIndex = lines.indexOf('HIT DICE');
+  if (hpIndex >= 0 && hitDiceIndex > hpIndex) {
+    const numbers = lines.slice(hpIndex + 1, hitDiceIndex).filter((line) => /^\d+$/.test(line)).map(Number);
+    if (numbers.length) {
+      add('HPMax', numbers[1] ?? numbers[0]);
+      add('HPCurrent', numbers[0]);
+      if (numbers.length > 2) add('TempHP', numbers[2]);
+    }
+  }
+
+  const initiative = text.match(/\bINITIATIVE\s+([+-]\d{1,2})/);
+  if (initiative) add('Initiative', firstInt(initiative[1]));
+  const speed = text.match(/\bSPEED\s+(\d+)\s*ft/i);
+  if (speed) add('Speed', firstInt(speed[1]));
+  const size = text.match(/\bSIZE\s+(Tiny|Small|Medium|Large|Huge|Gargantuan)/i);
+  if (size) add('Size', size[1]);
+  const passive = text.match(/PASSIVE PERCEPTION\s+(\d+)/i);
+  if (passive) add('Passive Perception', firstInt(passive[1]));
+  const darkvision = text.match(/DARKVISION\s+(\d+)/i);
+  if (darkvision && Number(darkvision[1]) > 0) add('Senses', `Darkvision ${darkvision[1]} ft.`);
+  const alignment = text.match(/ALIGNMENT\s+([^\n]+)/i);
+  if (alignment) add('Alignment', normalizeAlignment(alignment[1]));
+
+  const abilityLabels = ABILITIES.map((ability) => ability.label.toUpperCase());
+  const pb = firstInt(text.match(/PROFICIENCY BONUS\s+([+-]?\d+)/)?.[1]) ?? 2;
+  for (const def of ABILITIES) {
+    const label = def.label.toUpperCase();
+    const start = lines.indexOf(label);
+    if (start < 0) continue;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (abilityLabels.includes(lines[i]) || lines[i] === 'HEROIC INSPIRATION' || lines[i] === 'EQUIPMENT TRAINING & PROFICIENCIES') {
+        end = i;
+        break;
+      }
+    }
+    const block = lines.slice(start + 1, end);
+    const modIndex = block.indexOf('MODIFIER');
+    const scoreIndex = block.indexOf('SCORE');
+    const score = scoreIndex > 0 ? firstInt(block[scoreIndex - 1]) : undefined;
+    if (score === undefined || score < 1 || score > 40) continue;
+    add(def.key.toUpperCase(), score);
+    const saveIndex = block.findIndex((line) => /^Saving Throw/i.test(line));
+    if (saveIndex < 0) continue;
+    const attached = block[saveIndex].match(/^Saving Throw\s*([+-]\d{1,2})/i)?.[1];
+    const names: string[] = [];
+    const values: string[] = [];
+    if (attached) values.push(attached);
+    else {
+      names.push('Saving Throw');
+      let readingNames = true;
+      for (let i = saveIndex + 1; i < block.length; i += 1) {
+        const line = block[i];
+        if (/^[+-]\d{1,2}$/.test(line)) {
+          readingNames = false;
+          values.push(line);
+        } else if (readingNames) {
+          if (/^Saving Throw$/i.test(line)) names.push('Saving Throw');
+          else if (skillNames.has(norm(line))) names.push(line);
+        }
+      }
+    }
+    if (names.length !== values.length) continue;
+    const base = abilityModifier(score);
+    for (let i = 0; i < names.length; i += 1) {
+      const total = firstInt(values[i]);
+      if (total === undefined) continue;
+      const delta = total - base;
+      if (/^Saving Throw$/i.test(names[i])) {
+        add(`ST ${def.label}`, total);
+        if (delta === pb) add(`${SAVE_FIELD_ABBR[def.key]}Prof`, 'true');
+        else if (delta === 0) add(`${SAVE_FIELD_ABBR[def.key]}Prof`, 'false');
+        continue;
+      }
+      const skill = skillNames.get(norm(names[i]));
+      if (!skill) continue;
+      add(`Skill ${skill.name}`, total);
+      if (delta === 2 * pb) {
+        add(`${skill.name} Prof`, 'true');
+        add(`${skill.name} Expertise`, 'true');
+      } else if (delta === pb) {
+        add(`${skill.name} Prof`, 'true');
+      } else if (delta === 0) {
+        add(`${skill.name} Prof`, 'false');
+      }
+    }
+  }
+
+  const armorMatch = text.match(/TRAINING\s+([A-Z]+(?:\s+[A-Z]+)*)\s+WEAPONS/i);
+  if (armorMatch) {
+    const armorWords = armorMatch[1].split(/\s+/).map((word) => titleCaseName(word.toLowerCase()));
+    const armor = armorWords.map((word) => (word === 'Shields' ? 'Shields' : `${word} Armor`));
+    if (armor.length) add('Armor', armor.join(', '));
+  }
+  const weapons = text.match(/\bWEAPONS\s*([^\n]+)/);
+  if (weapons && !weapons[1].trim().startsWith('&')) add('Weapons', clean(weapons[1]));
+  const tools = text.match(/\bTOOLS\s+([^\n]+)/);
+  if (tools) add('Tools', clean(tools[1]));
+  const languages = text.match(/\bLANGUAGES\s*\n?([^\n]+)/);
+  if (languages) add('Languages', clean(languages[1]));
+  for (const [label, key] of [['RESISTANCES', 'Resistances'], ['VULNERABILITIES', 'Vulnerabilities'], ['IMMUNITIES', 'Immunities']] as const) {
+    const match = text.match(new RegExp(`(?:^|\\n)${label}\\s+([^\\n]+)`, 'i'));
+    const value = clean(match?.[1]);
+    if (value && value.toLowerCase() !== 'none') add(key, value);
+  }
+
+  parseRoll20Actions(lines, add);
+  parseRoll20Spells(lines, add);
+  const spellAbility = text.match(/\b(CHA|INT|WIS)\s+Spellcasting\s+Ability/i)?.[1];
+  if (spellAbility) add('Spellcasting Ability', spellAbility);
+
+  let eqIndex = 0;
+  const seenItems = new Set<string>();
+  for (const line of lines) {
+    const item = line.match(/^(.+?)\s+(\d+(?:\.\d+)?)\s*lbs?\s+(\d+)$/i);
+    if (!item) continue;
+    const itemName = clean(item[1]);
+    if (itemName.length < 2 || itemName.length > 70 || /^(weight|current total)/i.test(itemName)) continue;
+    const key = itemName.toLowerCase();
+    if (seenItems.has(key)) continue;
+    seenItems.add(key);
+    const quantity = Math.max(1, Number(item[3]));
+    const totalWeight = Number(item[2]);
+    add(`Eq Name${eqIndex}`, itemName);
+    add(`Eq Qty${eqIndex}`, quantity);
+    add(`Eq Weight${eqIndex}`, totalWeight);
+    eqIndex += 1;
+  }
+  const coins = text.match(/COINS\s*\nCP SP EP GP PP\s*\n([^\n]+)/i);
+  if (coins) {
+    const values = coins[1].trim().split(/\s+/);
+    ['cp', 'sp', 'ep', 'gp', 'pp'].forEach((coin, index) => {
+      if (/^\d+$/.test(values[index] ?? '')) add(coin.toUpperCase(), Number(values[index]));
+    });
+  }
+
+  parseRoll20Features(lines, add);
+
+  const backstoryHeading = lines.lastIndexOf('BACKSTORY & PERSONALITY');
+  if (backstoryHeading >= 0) {
+    const start = lines.findIndex((line, index) => index > backstoryHeading && /^[A-Z][A-Z ]+$/.test(line));
+    if (start > backstoryHeading) {
+      const body: string[] = [];
+      for (let i = start + 1; i < lines.length; i += 1) {
+        if (/^Alignment\b/i.test(lines[i])) break;
+        body.push(lines[i]);
+      }
+      if (body.length) add('Backstory', clean(body.join(' ')));
+    }
+  }
+
+  const reader = makeAcroReader(fields);
+  reader.kind = 'text';
+  return mapWithReader(reader);
+}
+
+// ---------------------------------------------------------------------------
+// DiceCloud character sheet print: positioned text in several columns.
+// ---------------------------------------------------------------------------
+
+const DC_FILLED = '\u{F00DA}';
+const DC_EMPTY = '\u{F0130}';
+
+interface LayoutRow {
+  y: number;
+  tokens: PositionedText[];
+}
+
+function layoutRows(tokens: PositionedText[]): LayoutRow[] {
+  const sorted = tokens
+    .filter((token) => clean(token.text))
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows: LayoutRow[] = [];
+  for (const token of sorted) {
+    const tolerance = Math.max(3.5, (token.height ?? 10) * 0.35);
+    const row = rows.find((candidate) => Math.abs(candidate.y - token.y) <= tolerance);
+    if (row) row.tokens.push(token);
+    else rows.push({ y: token.y, tokens: [token] });
+  }
+  for (const row of rows) row.tokens.sort((a, b) => a.x - b.x);
+  rows.sort((a, b) => a.y - b.y);
+  return rows;
+}
+
+function rowCompact(row: LayoutRow): string {
+  return row.tokens
+    .map((token) => clean(token.text))
+    .join('')
+    .replace(/\s+/g, '')
+    .replace(/[\uE000-\uF8FF]/g, '')
+    .toUpperCase();
+}
+
+function rowText(row: LayoutRow): string {
+  return clean(row.tokens.map((token) => clean(token.text)).join(' '));
+}
+
+/** Map positioned text from a DiceCloud character sheet print. */
+export function mapDiceCloudLayout(tokens: PositionedText[], rawText = ''): ImportResult {
+  const fields: AcroField[] = [];
+  const add = (name: string, value: string | number | undefined | null) => {
+    const text = value === undefined || value === null ? '' : String(value).trim();
+    if (text) fields.push({ name, value: text });
+  };
+  const pageTokens = (page: number) => tokens.filter((token) => token.page === page);
+  const pageRows = (page: number) => layoutRows(pageTokens(page));
+  const page1Rows = pageRows(1);
+
+  // Identity: name/gender/species, alignment/background, class/level.
+  let nameY = 100;
+  const identityRow = page1Rows.find((row) => {
+    const right = row.tokens.filter((token) => token.x >= 350).map((token) => token.text).join(' ');
+    return /^(male|female|nonbinary|non-binary|agender|genderfluid)\b/i.test(clean(right));
+  });
+  if (identityRow) {
+    add('CharacterName', clean(identityRow.tokens.filter((token) => token.x < 350).map((token) => token.text).join(' ')));
+    const right = clean(identityRow.tokens.filter((token) => token.x >= 350).map((token) => token.text).join(' '));
+    const genderSpecies = right.match(/^(\S+)\s+(.+)$/);
+    if (genderSpecies) {
+      add('Gender', genderSpecies[1]);
+      add('Species', titleCaseName(genderSpecies[2]));
+    }
+    nameY = identityRow.y;
+  }
+  const levelToken = pageTokens(1).find((token) => /^Level\s+\d+/i.test(clean(token.text)));
+  if (levelToken) {
+    const match = clean(levelToken.text).match(/^Level\s+(\d+)\s+(.+)$/i);
+    if (match) {
+      add('Level', match[1]);
+      add('ClassLevel', `${clean(match[2])} ${match[1]}`);
+    }
+  }
+  const alignmentToken = pageTokens(1).find(
+    (token) => token.x > 300 && token.y < nameY && /^(Lawful|Neutral|Chaotic|True|Unaligned)\b/i.test(clean(token.text)),
+  );
+  if (alignmentToken) {
+    const match = clean(alignmentToken.text).match(
+      /^(Lawful Good|Neutral Good|Chaotic Good|Lawful Neutral|True Neutral|Neutral|Chaotic Neutral|Lawful Evil|Neutral Evil|Chaotic Evil|Unaligned)\s+(.+)$/i,
+    );
+    if (match) {
+      add('Alignment', normalizeAlignment(match[1]));
+      add('Background', stripEdition(match[2]));
+    }
+  }
+
+  // Ability scores: left column has modifier + vertical label, then the score below.
+  const leftRows = page1Rows
+    .map((row) => ({ y: row.y, tokens: row.tokens.filter((token) => token.x < 200) }))
+    .filter((row) => row.tokens.length > 0);
+  for (const def of ABILITIES) {
+    const label = def.label.toUpperCase();
+    const index = leftRows.findIndex((row) => rowCompact(row).includes(label));
+    if (index < 0) continue;
+    let score: number | undefined;
+    for (let i = index + 1; i < leftRows.length; i += 1) {
+      if (leftRows[i].y > leftRows[index].y + 35) break;
+      const token = leftRows[i].tokens.find((candidate) => candidate.x < 95 && /^\d{1,2}$/.test(clean(candidate.text)));
+      if (token) {
+        score = Number(token.text);
+        break;
+      }
+    }
+    if (score !== undefined && score >= 1 && score <= 40) add(def.key.toUpperCase(), score);
+  }
+
+  // Combat summary and hit points.
+  let totals: string[] = [];
+  for (const row of page1Rows) {
+    const compact = rowCompact(row);
+    if (/^[+-]\d+INITIATIVE/.test(compact) && !fields.some((field) => field.name === 'Initiative')) {
+      add('Initiative', firstInt(compact.match(/^([+-]\d+)/)?.[1]));
+    }
+    if (/^\d+SPEED/.test(compact) && !fields.some((field) => field.name === 'Speed')) {
+      add('Speed', firstInt(compact.match(/^(\d+)/)?.[1]));
+    }
+    if (/^\d+ARMORCLASS/.test(compact) && !fields.some((field) => field.name === 'AC')) {
+      add('AC', firstInt(compact.match(/^(\d+)/)?.[1]));
+    }
+    if (/^[+-]\d+PROFICIENCYBONUS/.test(compact) && !fields.some((field) => field.name === 'Proficiency Bonus')) {
+      add('Proficiency Bonus', firstInt(compact.match(/^([+-]\d+)/)?.[1]));
+    }
+    const total = compact.match(/TOTAL:([+-]?\d+(?:d\d+)?)/);
+    if (total) totals.push(total[1]);
+  }
+  totals = totals.filter((value) => /^\d+$/.test(value));
+  if (totals.length) {
+    add('HPMax', totals[0]);
+    add('HPCurrent', totals[0]);
+    if (totals.length > 1) add('TempHP', totals[1]);
+  }
+
+  // Saving throws and skills use a filled/empty circular glyph in the leading column.
+  const saveKeyByName: Record<string, AbilityKey> = {
+    strength: 'str',
+    dexterity: 'dex',
+    constitution: 'con',
+    intelligence: 'int',
+    wisdom: 'wis',
+    charisma: 'cha',
+  };
+  const skillsByNorm = new Map(SKILLS.map((skill) => [norm(skill.name), skill]));
+  const savesSeen = new Set<string>();
+  const skillsSeen = new Set<string>();
+  for (const row of page1Rows) {
+    for (const token of row.tokens) {
+      const saveMatch = clean(token.text).match(/^(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) Save$/i);
+      if (saveMatch) {
+        const key = saveKeyByName[saveMatch[1].toLowerCase()];
+        if (!key || savesSeen.has(key)) continue;
+        const bonusToken = row.tokens
+          .filter((candidate) => /^[+-]\d{1,2}$/.test(clean(candidate.text)) && candidate.x < token.x && candidate.x > 200)
+          .sort((a, b) => b.x - a.x)[0];
+        if (!bonusToken) continue;
+        savesSeen.add(key);
+        add(`ST ${SAVE_FIELD_NAMES[key]}`, Number(bonusToken.text));
+        const glyph = row.tokens.find((candidate) => (candidate.text === DC_FILLED || candidate.text === DC_EMPTY) && candidate.x < bonusToken.x);
+        if (glyph) add(`${SAVE_FIELD_ABBR[key]}Prof`, glyph.text === DC_FILLED ? 'true' : 'false');
+        continue;
+      }
+      const skillName = clean(token.text).replace(/\s*\(\d+\)\s*$/, '');
+      const skill = skillsByNorm.get(norm(skillName));
+      if (skill && token.x > 400) {
+        if (skillsSeen.has(skill.id)) continue;
+        const bonusToken = row.tokens
+          .filter((candidate) => /^[+-]\d{1,2}$/.test(clean(candidate.text)) && candidate.x < token.x && candidate.x > 380)
+          .sort((a, b) => b.x - a.x)[0];
+        if (!bonusToken) continue;
+        skillsSeen.add(skill.id);
+        add(`Skill ${skill.name}`, Number(bonusToken.text));
+        const glyph = row.tokens.find((candidate) => (candidate.text === DC_FILLED || candidate.text === DC_EMPTY) && candidate.x > 380 && candidate.x < bonusToken.x);
+        if (glyph) add(`${skill.name} Prof`, glyph.text === DC_FILLED ? 'true' : 'false');
+        const passiveMatch = rowText(row).match(/\((\d{1,2})\)/);
+        if (skill.id === 'perception' && passiveMatch) add('Passive Perception', Number(passiveMatch[1]));
+      }
+    }
+  }
+
+  // Weapons and tools are the glyph rows in the lower right of page 1.
+  const weaponNames: string[] = [];
+  const toolNames: string[] = [];
+  for (const row of page1Rows) {
+    if (row.y < 570) continue;
+    const glyph = row.tokens.find((token) => (token.text === DC_FILLED || token.text === DC_EMPTY) && token.x > 400 && token.x < 435);
+    const item = row.tokens.find((token) => token.x > 435 && /[A-Za-z]/.test(token.text));
+    if (!glyph || !item) continue;
+    if (row.y < 675) weaponNames.push(clean(item.text));
+    else if (row.y < 760) toolNames.push(clean(item.text));
+  }
+  if (weaponNames.length) add('Weapons', weaponNames.join(', '));
+  if (toolNames.length) add('Tools', toolNames.join(', '));
+
+  // Languages are the top-left glyph list on page 2.
+  const languageNames: string[] = [];
+  for (const glyph of pageTokens(2).filter((token) => (token.text === DC_FILLED || token.text === DC_EMPTY) && token.x < 50 && token.y < 140)) {
+    const item = pageTokens(2).find(
+      (token) => token.x > 50 && token.x < 200 && Math.abs(token.y - glyph.y) < 6 && /^[A-Za-z][A-Za-z' -]+$/.test(clean(token.text)),
+    );
+    if (item) languageNames.push(clean(item.text));
+  }
+  if (languageNames.length) add('Languages', languageNames.join(', '));
+
+  // Actions: attack and bonus action cards in the left column of page 2.
+  const actionRows = layoutRows(pageTokens(2).filter((token) => token.x < 215));
+  const actionHeadings = actionRows.filter((row) => {
+    const compact = rowCompact(row);
+    return compact === 'ATTACK' || compact === 'BONUSACTION';
+  });
+  actionHeadings.forEach((heading, headingIndex) => {
+    const nextY = actionHeadings[headingIndex + 1]?.y ?? Number.POSITIVE_INFINITY;
+    const cardRows = actionRows.filter((row) => row.y > heading.y && row.y < nextY);
+    const nameTokens = cardRows
+      .filter((row) => row.y < heading.y + 65)
+      .flatMap((row) => row.tokens)
+      .filter((token) => token.x >= 55 && /[A-Za-z]/.test(token.text) && !/^(On hit|Rolling|EVENT)$/i.test(clean(token.text)) && !/^D\d+$/i.test(clean(token.text)));
+    const actionName = clean(nameTokens.map((token) => clean(token.text)).join(' '));
+    if (!actionName) return;
+    const bonusToken = cardRows.flatMap((row) => row.tokens).find((token) => /^[+-]\d{1,2}$/.test(clean(token.text)) && token.x < 60);
+    const onHitRow = cardRows.find((row) => row.tokens.some((token) => /^On hit$/i.test(clean(token.text))));
+    let damage = '';
+    let damageType = '';
+    for (const row of cardRows) {
+      const textValue = row.tokens.map((token) => clean(token.text)).join(' ');
+      const match = textValue.match(
+        /(\d*d\d+|\d+)\s*(?:([+-])\s*(\d+))?\s+(bludgeoning|piercing|slashing|fire|cold|acid|thunder|lightning|poison|psychic|radiant|necrotic|force)/i,
+      );
+      if (!match) continue;
+      let dice = match[1];
+      if (/^d/i.test(dice)) dice = `1${dice}`;
+      damage = `${dice}${match[2] ? `${match[2]}${match[3]}` : ''}`;
+      damageType = match[4].toLowerCase();
+      break;
+    }
+    const description = clean(
+      cardRows
+        .filter((row) => (!onHitRow || row.y < onHitRow.y) && row.tokens.some((token) => token.x < 60 && /^[A-Za-z]/.test(clean(token.text))))
+        .map((row) => rowText(row))
+        .join(' '),
+    );
+    const index = headingIndex + 1;
+    const isBonus = rowCompact(heading) === 'BONUSACTION';
+    add(index === 1 ? 'Wpn Name' : `Wpn Name ${index}`, actionName);
+    add(`Wpn${index} AtkBonus`, bonusToken?.text);
+    add(`Wpn${index} Damage`, damage ? `${damage} ${damageType}` : '');
+    add(`Wpn Notes ${index}`, description || 'On hit');
+    add(`Wpn${index} Category`, isBonus ? 'bonus' : 'attack');
+    add(`Wpn${index} Type`, isBonus ? 'Bonus Action (imported)' : 'Attack (imported)');
+  });
+
+  // Features: right column of page 2 plus Martial Arts on pages 3 and 4.
+  const featureDefs: { name: string; description: string }[] = [];
+  const rightRows = layoutRows(pageTokens(2).filter((token) => token.x >= 400));
+  const rightHeadings = rightRows
+    .map((row) => {
+      const compact = rowCompact(row);
+      if (compact === 'SHELTEROFTHEFAITHFUL') return { name: 'Shelter of the Faithful', y: row.y };
+      if (compact === 'UNARMOREDDEFENSE') return { name: 'Unarmored Defense', y: row.y };
+      return null;
+    })
+    .filter((entry): entry is { name: string; y: number } => !!entry);
+  rightHeadings.forEach((heading, index) => {
+    const nextY = rightHeadings[index + 1]?.y ?? Number.POSITIVE_INFINITY;
+    const description = clean(
+      rightRows
+        .filter((row) => row.y > heading.y && row.y < nextY)
+        .map((row) => rowText(row))
+        .join(' '),
+    ).replace(/\s+\./g, '.');
+    if (description) featureDefs.push({ name: heading.name, description });
+  });
+  const page3Rows = pageRows(3);
+  const martialHeading = page3Rows.find((row) => rowCompact(row) === 'MARTIALARTS');
+  if (martialHeading) {
+    const parts = page3Rows.filter((row) => row.y > martialHeading.y).map((row) => rowText(row));
+    parts.push(...layoutRows(pageTokens(4).filter((token) => token.x < 300 && token.y < 50)).map((row) => rowText(row)));
+    const description = clean(parts.join(' '));
+    if (description) featureDefs.unshift({ name: 'Martial Arts', description });
+  }
+  if (featureDefs.length) {
+    const blocks = ['=== CLASS FEATURES ==='];
+    for (const feature of featureDefs) {
+      blocks.push(`* ${feature.name} • DiceCloud`, feature.description);
+    }
+    add('FeaturesTraits1', blocks.join('\n'));
+  }
+
+  // Inventory and coins: item names stay readable in the plain page text.
+  if (rawText) {
+    const inventoryStart = rawText.lastIndexOf('INVENTORY');
+    const spellsStart = inventoryStart >= 0 ? rawText.indexOf('SPELLS', inventoryStart) : -1;
+    if (inventoryStart >= 0) {
+      const inventoryText = rawText.slice(inventoryStart, spellsStart > inventoryStart ? spellsStart : undefined);
+      const inventoryLines = inventoryText
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((line) => line.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      const excludedHeadings = new Set(['INVENTORY', 'EQUIPPED', 'CARRIED', 'MAGIC ITEM ATTUNEMENT', 'POSSESSIONS', 'COINS']);
+      const isHeading = (line: string) => /^[0-9A-Z][A-Z0-9 ,'()\-]+$/.test(line) && /[A-Z]{2}/.test(line);
+      const entries: { heading: string; lines: string[] }[] = [];
+      let current: { heading: string; lines: string[] } | null = null;
+      for (const line of inventoryLines) {
+        if (isHeading(line)) {
+          if (current) entries.push(current);
+          current = excludedHeadings.has(line) ? null : { heading: line, lines: [] };
+        } else if (current) {
+          current.lines.push(line);
+        }
+      }
+      if (current) entries.push(current);
+      let eqIndex = 0;
+      for (const entry of entries) {
+        const coinMatch = entry.heading.match(/^(\d+)\s+(PLATINUM|GOLD|ELECTRUM|SILVER|COPPER)\s+PIECES$/);
+        if (coinMatch) {
+          const coinKey: Record<string, string> = { PLATINUM: 'PP', GOLD: 'GP', ELECTRUM: 'EP', SILVER: 'SP', COPPER: 'CP' };
+          add(coinKey[coinMatch[2]], coinMatch[1]);
+          continue;
+        }
+        let heading = entry.heading;
+        let quantity = 1;
+        const quantityMatch = heading.match(/^(\d+)\s+(?:DAYS OF\s+)?(.+)$/);
+        if (quantityMatch) {
+          quantity = Math.max(1, Number(quantityMatch[1]));
+          heading = quantityMatch[2];
+        }
+        const itemName = titleCaseWords(heading);
+        if (itemName.length < 2 || itemName.length > 80) continue;
+        const meta = entry.lines.join('\n');
+        const costMatch = meta.match(/(\d+(?:\.\d+)?)\s*(gp|sp|cp|pp|ep)\b/i);
+        const weightMatch = meta.match(/(\d+(?:\.\d+)?)\s*lb\b/i);
+        const totalWeight = weightMatch ? Number(weightMatch[1]) : 0;
+        add(`Eq Name${eqIndex}`, itemName);
+        add(`Eq Qty${eqIndex}`, quantity);
+        add(`Eq Weight${eqIndex}`, totalWeight);
+        if (costMatch) add(`Eq Cost${eqIndex}`, `${costMatch[1]} ${costMatch[2].toLowerCase()}`);
+        eqIndex += 1;
+      }
+    }
+  }
+
+  const reader = makeAcroReader(fields);
+  reader.kind = 'text';
+  return mapWithReader(reader);
+}
+
 function reviewValue(key: string, c: Character): string {
   switch (key) {
     case 'name':
@@ -1465,6 +2384,7 @@ function reviewValue(key: string, c: Character): string {
 
 /** Map interactive PDF form fields into the sheet schema. */
 export function mapAcroFields(fields: AcroField[]): ImportResult {
+  if (isCharacterCraftFields(fields)) return mapWithReader(makeAcroReader(makeCharacterCraftFields(fields)));
   return mapWithReader(makeAcroReader(fields));
 }
 
