@@ -16,6 +16,7 @@ import type {
   SpellSection,
 } from './types';
 import { normalizeConditionEffectList, normalizeModifierList, normalizeScalingList } from './spell-library';
+import { isAvatarDataUrl } from './portrait';
 
 export const ABILITIES: { key: AbilityKey; label: string }[] = [
   { key: 'str', label: 'Strength' },
@@ -378,6 +379,7 @@ export function blankCharacter(): Character {
     species: '',
     class_line: '',
     portrait_url: null,
+    avatar_base64: null,
     level: 1,
     xp: 0,
     xp_next: 300,
@@ -592,6 +594,7 @@ export function normalizeCharacter(input: unknown): Character {
   }
   if (raw.subtitle === '' && c.name !== base.name) c.subtitle = '';
   c.portrait_url = typeof raw.portrait_url === 'string' && raw.portrait_url ? raw.portrait_url : null;
+  c.avatar_base64 = isAvatarDataUrl(raw.avatar_base64) ? raw.avatar_base64 : null;
   c.share_enabled = Boolean(raw.share_enabled);
 
   for (const key of [

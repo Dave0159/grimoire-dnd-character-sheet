@@ -510,7 +510,7 @@ export function DetailDrawer({
   const isCondition = data.kind === 'condition';
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex justify-end" role="presentation">
+    <div className="fixed inset-0 z-[70] flex justify-end print:hidden" role="presentation">
       <button
         type="button"
         aria-label="Close details"

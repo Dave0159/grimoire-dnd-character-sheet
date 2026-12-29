@@ -340,6 +340,8 @@ export interface Character {
   species: string;
   class_line: string;
   portrait_url: string | null;
+  /** Cropped, compressed portrait uploaded from the header as a small data URL. Null means use the URL or initials. */
+  avatar_base64: string | null;
   level: number;
   xp: number;
   xp_next: number;

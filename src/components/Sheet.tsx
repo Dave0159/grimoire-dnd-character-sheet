@@ -5,18 +5,24 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  Camera,
   Coffee,
   Dices,
   Download,
   Eye,
+  FileDown,
   LayoutDashboard,
+  Loader2,
   Moon,
   MoreVertical,
   Settings2,
   Share2,
+  Trash2,
   Upload,
 } from 'lucide-react';
+import { DiceRoller } from '@/components/DiceRoller';
 import { Portrait } from '@/components/Portrait';
+import { PortraitCropModal } from '@/components/PortraitCropModal';
 import { ShareModal } from '@/components/ShareModal';
 import { CombatStrip } from '@/components/sheet/CombatStrip';
 import { CompendiumModal } from '@/components/sheet/CompendiumModal';
@@ -29,6 +35,7 @@ import { ItemEditorModal } from '@/components/sheet/ItemEditorModal';
 import { ItemManagerModal, type ManagerRow } from '@/components/sheet/ItemManagerModal';
 import { LeftColumn } from '@/components/sheet/LeftColumn';
 import { ManageCharacterModal } from '@/components/sheet/ManageCharacterModal';
+import { PrintSheet } from '@/components/sheet/PrintSheet';
 import { SkillsColumn } from '@/components/sheet/SkillsColumn';
 import { SpellLibraryModal } from '@/components/sheet/SpellLibraryModal';
 import { TabPanel } from '@/components/sheet/TabPanel';
@@ -57,6 +64,8 @@ import {
   toggleCompendiumCondition,
 } from '@/lib/conditions';
 import { COMPENDIUM_ATTRIBUTION, actionFromInventoryItem } from '@/lib/compendium';
+import { validatePortraitFile } from '@/lib/portrait';
+import { exportCharacterPdf } from '@/lib/print';
 import {
   applyDamage,
   applyHeal,
@@ -176,7 +185,11 @@ function SheetHeader({
   onShortRest,
   onLongRest,
   onExport,
+  onExportPdf,
   onImportFile,
+  onPortraitFile,
+  onRemovePortrait,
+  portraitBusy,
 }: {
   character: Character;
   readOnly: boolean;
@@ -185,18 +198,71 @@ function SheetHeader({
   onShortRest: () => void;
   onLongRest: () => void;
   onExport: () => void;
+  onExportPdf: () => void;
   onImportFile: (file: File) => void;
+  onPortraitFile: (file: File) => void;
+  onRemovePortrait: () => void;
+  portraitBusy: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const portraitFileRef = useRef<HTMLInputElement>(null);
   const xp = xpProgress(character);
   const maxLevel = xp.level >= 20;
 
   return (
-    <header className="z-30 bg-gradient-to-r from-[#232426] via-[#26272a] to-[#1d1e20] text-stone-100 shadow-lg shadow-black/20 lg:sticky lg:top-0">
+    <header className="z-30 bg-gradient-to-r from-[#232426] via-[#26272a] to-[#1d1e20] text-stone-100 shadow-lg shadow-black/20 lg:sticky lg:top-0 print:hidden">
       <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-x-5 gap-y-3 px-3 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
-          <Portrait name={character.name} src={character.portrait_url} size="lg" className="ring-2 ring-crimson/70" />
+          <div className="relative shrink-0">
+            <Portrait
+              name={character.name}
+              src={character.avatar_base64 ?? character.portrait_url}
+              size="lg"
+              className="ring-2 ring-crimson/70"
+            />
+            {!readOnly ? (
+              <div className="absolute -bottom-2 -right-2 flex items-center gap-1 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => portraitFileRef.current?.click()}
+                  disabled={portraitBusy}
+                  aria-label={character.avatar_base64 ? 'Change portrait image' : 'Upload portrait image'}
+                  title={character.avatar_base64 ? 'Change portrait image' : 'Upload portrait image'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/25 bg-charcoal/95 text-stone-100 shadow-md transition-colors hover:border-red-300/70 hover:bg-crimson disabled:opacity-60"
+                >
+                  {portraitBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+                {character.avatar_base64 ? (
+                  <button
+                    type="button"
+                    onClick={onRemovePortrait}
+                    disabled={portraitBusy}
+                    aria-label="Remove portrait image"
+                    title="Remove portrait image"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/25 bg-charcoal/95 text-stone-100 shadow-md transition-colors hover:border-red-300/70 hover:bg-crimson disabled:opacity-60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            <input
+              ref={portraitFileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) onPortraitFile(file);
+              }}
+            />
+          </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h1 className="break-words font-display text-2xl font-semibold leading-tight tracking-[0.01em] text-white sm:text-[1.75rem]">
@@ -244,6 +310,17 @@ function SheetHeader({
 
         {!readOnly ? (
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="Sheet actions">
+            <button
+              type="button"
+              onClick={onExportPdf}
+              className="btn btn-dark min-h-10 px-2.5 text-[10px]"
+              title="Print or save this character sheet as PDF"
+              aria-label="Export PDF"
+            >
+              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Export PDF</span>
+              <span className="sm:hidden">PDF</span>
+            </button>
             <Link href="/dashboard" className="btn btn-dark min-h-10 px-2.5 text-[10px]">
               <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Dashboard</span>
@@ -330,10 +407,23 @@ function SheetHeader({
             </div>
           </div>
         ) : (
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-stone-400">
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            Shared sheet · only Hit Points can be changed here
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-stone-400">
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              Shared sheet · only Hit Points can be changed here
+            </p>
+            <button
+              type="button"
+              onClick={onExportPdf}
+              className="btn btn-dark min-h-10 px-2.5 text-[10px]"
+              title="Print or save this character sheet as PDF"
+              aria-label="Export PDF"
+            >
+              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Export PDF</span>
+              <span className="sm:hidden">PDF</span>
+            </button>
+          </div>
         )}
       </div>
     </header>
@@ -360,6 +450,8 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
   const [akashicNotice, setAkashicNotice] = useState<{ message: string; spellName: string; version?: string; note?: string } | null>(null);
   const [conditionEditorId, setConditionEditorId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [portraitFile, setPortraitFile] = useState<File | null>(null);
+  const [portraitBusy, setPortraitBusy] = useState(false);
   const toastTimer = useRef<number | null>(null);
 
   const notify = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
@@ -1065,6 +1157,31 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
     }), 'Character updated.');
   }
 
+  function handlePortraitFile(file: File) {
+    const problem = validatePortraitFile(file);
+    if (problem) {
+      notify(problem, 'error');
+      return;
+    }
+    setPortraitFile(file);
+  }
+
+  async function handlePortraitApply(dataUrl: string) {
+    if (!character) return;
+    setPortraitBusy(true);
+    try {
+      await onChange((previous) => ({ ...previous, avatar_base64: dataUrl }), 'Portrait updated.');
+    } finally {
+      setPortraitBusy(false);
+      setPortraitFile(null);
+    }
+  }
+
+  function handleRemovePortrait() {
+    if (!character || readOnly) return;
+    void onChange((previous) => ({ ...previous, avatar_base64: null }), 'Portrait removed.');
+  }
+
   const managerRows = itemManager ? managerRowsFor(itemManager, character) : [];
 
   return (
@@ -1077,10 +1194,14 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
         onShortRest={handleShortRest}
         onLongRest={handleLongRest}
         onExport={exportBackup}
+        onExportPdf={() => exportCharacterPdf(character.name)}
         onImportFile={(file) => void importBackupFile(file)}
+        onPortraitFile={handlePortraitFile}
+        onRemovePortrait={handleRemovePortrait}
+        portraitBusy={portraitBusy}
       />
 
-      <main className="mx-auto max-w-[1560px] px-3 pb-20 pt-4 sm:px-5">
+      <main className="mx-auto max-w-[1560px] px-3 pb-20 pt-4 sm:px-5 print:hidden">
         <TopStatStrip
           character={character}
           readOnly={readOnly}
@@ -1149,6 +1270,8 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
         </p>
       </main>
 
+      <PrintSheet character={character} />
+
       {drawerData ? (
         <DetailDrawer
           key={`${drawerData.kind}:${drawerData.kind === 'condition' ? drawerData.item.id : drawerData.item.id}`}
@@ -1173,7 +1296,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
             type="button"
             aria-label="Close condition picker"
             tabIndex={-1}
-            className="fixed inset-0 z-30 cursor-default bg-black/20"
+            className="fixed inset-0 z-30 cursor-default bg-black/20 print:hidden"
             onClick={() => setConditionPicker(null)}
           />
           <ConditionPicker
@@ -1277,11 +1400,21 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
         />
       ) : null}
 
+      {portraitFile ? (
+        <PortraitCropModal
+          file={portraitFile}
+          onCancel={() => setPortraitFile(null)}
+          onApply={handlePortraitApply}
+        />
+      ) : null}
+
+      <DiceRoller />
+
       {toast ? (
         <div
           role={toast.tone === 'error' ? 'alert' : 'status'}
           aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
-          className={`fixed bottom-5 left-1/2 z-[100] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full px-4 py-2.5 text-center text-sm font-medium text-white shadow-xl ${
+          className={`fixed bottom-5 left-1/2 z-[100] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full px-4 py-2.5 text-center text-sm font-medium text-white shadow-xl print:hidden ${
             toast.tone === 'error' ? 'bg-crimson-dark' : 'bg-charcoal'
           }`}
         >

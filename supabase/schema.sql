@@ -17,6 +17,12 @@ create table if not exists public.characters (
   species text not null default '',
   class_line text not null default '',
   portrait_url text,
+  -- Uploaded portrait: only the cropped, compressed data URL is stored (never the raw file).
+  -- The character limit keeps the row small; the app also drops quality until it fits.
+  avatar_base64 text constraint characters_avatar_base64_check check (
+    avatar_base64 is null
+    or (char_length(avatar_base64) <= 140000 and avatar_base64 like 'data:image/%')
+  ),
   level int not null default 1 check (level between 1 and 20),
   xp int not null default 0 check (xp >= 0),
   xp_next int not null default 300 check (xp_next >= 0),
@@ -58,6 +64,28 @@ begin
   ) then
     alter table public.characters
       add constraint characters_ruleset_check check (ruleset in ('2024', '2014'));
+  end if;
+end;
+$$;
+
+-- Existing projects: add the uploaded portrait column and its size limit.
+-- Owners write it through the normal owner-only UPDATE policy. Share visitors cannot
+-- change it: update_shared_hp only sets current_hp, temp_hp, and updated_at.
+-- get_shared_character returns every column except owner_id and share_token, so the
+-- portrait is included in shared reads automatically. No extra policy is needed.
+alter table public.characters add column if not exists avatar_base64 text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_avatar_base64_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_avatar_base64_check check (
+        avatar_base64 is null
+        or (char_length(avatar_base64) <= 140000 and avatar_base64 like 'data:image/%')
+      );
   end if;
 end;
 $$;

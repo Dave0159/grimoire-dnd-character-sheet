@@ -41,7 +41,7 @@ export function ModalShell({ eyebrow, title, icon, onClose, children, maxWidth =
   const maxClass = maxWidth === 'xl' ? 'sm:max-w-4xl' : maxWidth === 'md' ? 'sm:max-w-md' : 'sm:max-w-2xl';
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" role="presentation">
+    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-5 print:hidden" role="presentation">
       <button type="button" aria-label="Close dialog" tabIndex={-1} onClick={onClose} className="absolute inset-0 cursor-default" />
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`relative z-10 max-h-[94vh] w-full animate-pop-in ${maxClass}`}>
         <div className="ornate">

@@ -45,6 +45,17 @@ test('characters store a ruleset column that defaults to 2024 and only allows 20
   assert.match(sql, /add constraint characters_ruleset_check check \(ruleset in \('2024', '2014'\)\)/i);
 });
 
+test('characters store a bounded avatar_base64 data URL column with a migration for existing projects', () => {
+  assert.match(
+    sql,
+    /avatar_base64 text constraint characters_avatar_base64_check check \(\s*avatar_base64 is null\s*or \(char_length\(avatar_base64\) <= 140000 and avatar_base64 like 'data:image\/%'\)\s*\)/i,
+  );
+  assert.match(sql, /alter table public\.characters add column if not exists avatar_base64 text;/i);
+  assert.match(sql, /add constraint characters_avatar_base64_check check/i);
+  assert.match(sql, /char_length\(avatar_base64\) <= 140000/i);
+  assert.match(sql, /avatar_base64 like 'data:image\/%'/i);
+});
+
 test('anonymous visitors have no direct table privileges', () => {
   assert.match(sql, /revoke all on table public\.characters from public;/i);
   assert.match(sql, /revoke all on table public\.characters from anon;/i);

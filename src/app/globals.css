@@ -184,3 +184,82 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Dice roller: light CSS-only animation (no WebGL or physics library). */
+@keyframes dice-tumble {
+  0% {
+    transform: rotate(0deg) translateY(0) scale(1);
+  }
+  25% {
+    transform: rotate(95deg) translateY(-4px) scale(1.08);
+  }
+  50% {
+    transform: rotate(190deg) translateY(0) scale(0.96);
+  }
+  75% {
+    transform: rotate(280deg) translateY(-3px) scale(1.05);
+  }
+  100% {
+    transform: rotate(360deg) translateY(0) scale(1);
+  }
+}
+
+@keyframes dice-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.4;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.dice-tumble {
+  animation: dice-tumble 0.54s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+
+.dice-pop {
+  animation: dice-pop 0.22s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dice-tumble,
+  .dice-pop {
+    animation: none !important;
+  }
+}
+
+/* Print / Export PDF: A4 portrait, full sheet, sharp vector text. */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    min-height: 0 !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body {
+    color: #2b2420;
+  }
+
+  .print-sheet {
+    display: block !important;
+  }
+
+  .print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

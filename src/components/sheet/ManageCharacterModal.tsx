@@ -154,7 +154,7 @@ export function ManageCharacterModal({ character, onClose, onSave }: Props) {
               <Input id="manage-class" label="Class & level line" value={classLine} onChange={setClassLine} placeholder="e.g. Barbarian 3 / Warlock 1" className="sm:col-span-2" />
               <Input id="manage-portrait" label="Portrait image URL (optional)" value={portraitUrl} onChange={setPortraitUrl} placeholder="https://… or /sample-zuldrak.jpg" className="sm:col-span-2" />
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">Leave the portrait blank to show initials. The subtitle is built from gender, species, and class line.</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">Leave the portrait blank to show initials. A portrait uploaded from the header (camera button) overrides this URL. The subtitle is built from gender, species, and class line.</p>
           </Section>
 
           <Section title="Level & Experience">
