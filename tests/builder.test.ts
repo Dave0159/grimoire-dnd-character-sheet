@@ -18,6 +18,7 @@ import { BACKGROUNDS_2014 } from '../src/data/dnd/backgrounds/phb2014';
 import { SPECIES_2024 } from '../src/data/dnd/species/phb2024';
 import {
   abilityBreakdown,
+  availableClassFeatures,
   backgroundAbilityBonuses,
   backgroundTraits,
   blankDraft,
@@ -711,6 +712,7 @@ test('custom background, gold choices, Clear All, and manual items map correctly
     'background:tool-proficiencies': ['Disguise Kit'],
     'class:skill-proficiencies': ['investigation', 'perception', 'sleight-of-hand', 'stealth'],
     'class:weapon-mastery': ['Dagger', 'Shortsword'],
+    'class:expertise': ['Sleight of Hand', 'Stealth'],
   };
   draft.backgroundAsiMode = '+1/+1/+1';
   draft.backgroundCustom = {
@@ -763,7 +765,73 @@ test('custom background, gold choices, Clear All, and manual items map correctly
   assert.equal(character.extras.other, 'A brass compass.');
   // Level 3 Rogue: Sneak Attack is 2d6 in the text, Cunning Action is unlocked, subclass choice is required.
   assert.equal(character.features.some((feature) => feature.name === 'Cunning Action'), true);
-  assert.equal(character.features.some((feature) => feature.name === 'Subclass Feature'), true);
+  assert.equal(character.features.some((feature) => feature.name === 'Rogue Subclass'), true);
+});
+
+test('every PHB 2024 class has its class features up to level 20', () => {
+  for (const klass of CLASSES_2024) {
+    const ids = klass.features.map((feature) => feature.id);
+    assert.equal(new Set(ids).size, ids.length, `${klass.slug} feature ids are unique`);
+    const levels = new Set(klass.features.map((feature) => feature.level ?? 1));
+    assert.ok(levels.has(1) && levels.has(19) && levels.has(20), `${klass.slug} has level 1, 19, and 20 features`);
+    assert.ok(levels.size >= 12, `${klass.slug} covers most levels (${levels.size} levels)`);
+    assert.ok(klass.features.every((feature) => (feature.level ?? 1) >= 1 && (feature.level ?? 1) <= 20), `${klass.slug} feature levels stay within 1-20`);
+  }
+  const epicBoon = (slug: string) => CLASSES_2024.find((klass) => klass.slug === slug)?.features.find((feature) => feature.id === 'epic-boon');
+  for (const klass of CLASSES_2024) assert.ok(epicBoon(klass.slug)?.level === 19, `${klass.slug} has Epic Boon at level 19`);
+});
+
+test('every PHB 2014 class has its class features up to level 20 and scales with level', async () => {
+  for (const klass of CLASSES_2014) {
+    const ids = klass.features.map((feature) => feature.id);
+    assert.equal(new Set(ids).size, ids.length, `${klass.slug} feature ids are unique`);
+    const levels = new Set(klass.features.map((feature) => feature.level ?? 1));
+    assert.ok(levels.has(1) && levels.has(19) && levels.has(20), `${klass.slug} has level 1, 19, and 20 features`);
+    assert.ok(levels.size >= 12, `${klass.slug} covers most levels (${levels.size} levels)`);
+    assert.ok(klass.features.every((feature) => (feature.level ?? 1) >= 1 && (feature.level ?? 1) <= 20), `${klass.slug} feature levels stay within 1-20`);
+    for (const trait of klass.features) {
+      for (const entry of trait.scaling ?? []) {
+        assert.ok(entry.level >= (trait.level ?? 1) && entry.level <= 20, `${klass.slug} ${trait.id} scaling level`);
+        assert.ok(entry.description.length > 0, `${klass.slug} ${trait.id} scaling text`);
+      }
+    }
+  }
+  // Level scaling: features adjust to the class level at once.
+  const barbarian = CLASSES_2014.find((klass) => klass.slug === 'barbarian')!;
+  const rageAt = (level: number) => availableClassFeatures(barbarian, level).find((trait) => trait.id === 'rage')!;
+  assert.deepEqual(rageAt(1).uses, { max: 2, used: 0, recharge: 'long' });
+  assert.match(rageAt(1).description, /\+2/);
+  assert.deepEqual(rageAt(17).uses, { max: 6, used: 0, recharge: 'long' });
+  assert.match(rageAt(17).description, /\+4/);
+  assert.equal(rageAt(20).uses, null);
+  assert.equal(availableClassFeatures(barbarian, 19).some((trait) => trait.id === 'primal-champion'), false);
+  assert.equal(availableClassFeatures(barbarian, 20).some((trait) => trait.id === 'primal-champion'), true);
+
+  const fighter = CLASSES_2014.find((klass) => klass.slug === 'fighter')!;
+  const indomitable = (level: number) => availableClassFeatures(fighter, level).find((trait) => trait.id === 'indomitable')!;
+  assert.deepEqual(indomitable(9).uses, { max: 1, used: 0, recharge: 'long' });
+  assert.deepEqual(indomitable(17).uses, { max: 3, used: 0, recharge: 'long' });
+  const cleric = CLASSES_2014.find((klass) => klass.slug === 'cleric')!;
+  const channel = (level: number) => availableClassFeatures(cleric, level).find((trait) => trait.id === 'channel-divinity')!;
+  assert.deepEqual(channel(2).uses, { max: 1, used: 0, recharge: 'short' });
+  assert.deepEqual(channel(18).uses, { max: 3, used: 0, recharge: 'short' });
+
+  // The 2014 sheet gets level-scaled trackers and the level 20 feature.
+  const draft = completeHillDwarfCleric2014();
+  draft.classSlug = 'barbarian';
+  draft.choices = {
+    ...draft.choices,
+    'class:skill-proficiencies': ['athletics', 'survival'],
+    'class:primal-path': ['Path of the Berserker'],
+  };
+  draft.classLevel = 20;
+  const catalog2014 = await loadDraftCatalog(draft);
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog2014, NOW);
+  assert.equal(character.class_line, 'Barbarian 20');
+  const rage = character.features.find((feature) => feature.name === 'Rage')!;
+  assert.equal(rage.uses, null);
+  assert.ok(character.features.some((feature) => feature.name === 'Primal Champion'), 'level 20 feature is on the sheet');
+  assert.equal(character.features.some((feature) => feature.name === 'Fast Movement'), true);
 });
 
 test('equipment helpers derive pack items and coins from the current choice', async () => {

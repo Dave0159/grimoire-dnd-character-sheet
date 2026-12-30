@@ -167,7 +167,9 @@ function ActiveClass({
         </Accordion>
 
         {active.map((feature) => {
-          const justUnlocked = (feature.level ?? 1) === level && level > 1;
+          // Open the features that arrive now: new at this level, or a level-scaled upgrade.
+          const unlockedNow =
+            (feature.level ?? 1) === level || (feature.scaling?.some((entry) => entry.level === level) ?? false);
           const values = selectedValues(draft, owner, feature.id);
           return (
             <TraitAccordion
@@ -176,9 +178,7 @@ function ActiveClass({
               values={values}
               onChange={(next) => onChoice(owner, feature.id, next)}
               ownerLabel={`${owner}-${klass.slug}`}
-              defaultOpen={
-                (!!feature.choice && !choiceIsComplete(feature.choice, values)) || (!!levelUpFocus && justUnlocked)
-              }
+              defaultOpen={(!!feature.choice && !choiceIsComplete(feature.choice, values)) || (level > 1 && unlockedNow)}
             />
           );
         })}

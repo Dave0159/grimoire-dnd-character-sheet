@@ -47,6 +47,15 @@ export interface TraitChoice {
   picks?: { count: number; amount: number }[];
 }
 
+/** Level-scaled replacement for a class feature's text and tracker (e.g. Rage uses grow with level). */
+export interface TraitScaling {
+  /** Class level at which this entry takes effect (the highest entry at or below the class level wins). */
+  level: number;
+  description: string;
+  /** Limited-use tracker override; null means at will. Omit to keep guessing from the text. */
+  uses?: { max: number; recharge: 'short' | 'long' } | null;
+}
+
 /** A trait or feature shown as an accordion card in the wizard. */
 export interface Trait {
   id: string;
@@ -55,6 +64,10 @@ export interface Trait {
   /** Class features: level at which the feature is gained. Species traits use 1. */
   level?: number;
   choice?: TraitChoice;
+  /** Level-scaled text and tracker for class features. */
+  scaling?: TraitScaling[];
+  /** Resolved limited-use tracker (set by availableClassFeatures when scaling applies). */
+  uses?: { max: number; used: number; recharge: 'short' | 'long' } | null;
 }
 
 export interface SpeciesOption {

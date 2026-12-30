@@ -669,10 +669,28 @@ export async function loadDraftCatalog(
   return { species, background, klass, klass2, equipment };
 }
 
-/** Class features available at or below the chosen level. */
+/** Resolve a class feature's level-scaled text and tracker for the chosen class level. */
+export function traitAtLevel(trait: Trait, level: number): Trait {
+  if (!trait.scaling?.length) return trait;
+  const active = [...trait.scaling]
+    .filter((entry) => entry.level <= level)
+    .sort((a, b) => a.level - b.level)
+    .at(-1);
+  if (!active) return trait;
+  const { scaling: _scaling, ...base } = trait;
+  return {
+    ...base,
+    description: active.description,
+    ...(active.uses !== undefined ? { uses: active.uses ? { ...active.uses, used: 0 } : null } : {}),
+  };
+}
+
+/** Class features available at or below the chosen level, scaled to that level. */
 export function availableClassFeatures(klass: ClassOption | null, level: number): Trait[] {
   if (!klass) return [];
-  return klass.features.filter((trait) => (trait.level ?? 1) <= level);
+  return klass.features
+    .filter((trait) => (trait.level ?? 1) <= level)
+    .map((trait) => traitAtLevel(trait, level));
 }
 
 export type BuilderIssues = Record<BuilderStepId, string[]>;
@@ -897,7 +915,7 @@ function featureFromTrait(
     category,
     source,
     description: chosen ? `${trait.description}\n\n${chosen}` : trait.description,
-    uses: usesFromText(trait.description),
+    uses: trait.uses !== undefined ? trait.uses : usesFromText(trait.description),
     tags: trait.choice ? ['Choice'] : [],
   };
 }
@@ -1032,10 +1050,11 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   for (const option of allPicked) {
     if (option.skill) proficient.add(option.skill);
   }
-  // Class features named "Expertise" upgrade already-proficient skills (class skill picks) to expertise.
+  // Class features named "Expertise" (expertise, expertise-3, expertise-6, ...) upgrade already-proficient
+  // skills (class skill picks) to expertise.
   for (const entry of classes) {
     for (const trait of availableClassFeatures(entry.klass, entry.level)) {
-      if (trait.id !== 'expertise') continue;
+      if (trait.id !== 'expertise' && !trait.id.startsWith('expertise-')) continue;
       const values = selectedValues(draft, entry.owner, trait.id);
       const ids = values.map(skillIdFrom).filter((id): id is SkillKey => !!id);
       const targets = ids.length > 0 ? ids : [...proficient];
