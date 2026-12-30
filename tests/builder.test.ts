@@ -1,0 +1,790 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CORE_CLASS_SLUGS,
+  getBackgrounds,
+  getBackgroundBySlug,
+  getClasses,
+  getClassBySlug,
+  getEquipmentByClass,
+  getSpecies,
+  getSpeciesBySlug,
+} from '../src/lib/dnd/catalogService';
+import { assetSrc, CLASS_ASSETS, expectedAssetPath, SPECIES_ASSETS } from '../src/data/dnd/assets';
+import { CLASSES_2024 } from '../src/data/dnd/classes/phb2024';
+import { CLASSES_2014 } from '../src/data/dnd/classes/phb2014';
+import { BACKGROUNDS_2024, customBackground } from '../src/data/dnd/backgrounds/phb2024';
+import { BACKGROUNDS_2014 } from '../src/data/dnd/backgrounds/phb2014';
+import { SPECIES_2024 } from '../src/data/dnd/species/phb2024';
+import {
+  abilityBreakdown,
+  backgroundAbilityBonuses,
+  backgroundTraits,
+  blankDraft,
+  buildCharacterFromDraft,
+  choiceIsComplete,
+  draftFromCharacter,
+  draftInventoryItems,
+  draftIssues,
+  firstIncompleteStep,
+  isDraftComplete,
+  normalizeDraft,
+  pointBuyCost,
+  pointBuyRemaining,
+  recommendedEquipmentCoins,
+  roll4d6DropLowest,
+  speciesAbilityBonuses,
+} from '../src/lib/builder/logic';
+import { blankCharacter, normalizeCharacter } from '../src/lib/dnd';
+import type { BuilderDraft } from '../src/lib/builder/types';
+import type { AbilityKey } from '../src/lib/types';
+
+const NOW = new Date('2026-01-02T03:04:05.000Z');
+const SPECIES_2024_DWARF = SPECIES_2024.find((entry) => entry.slug === 'dwarf')!;
+const SOLDIER_2024 = BACKGROUNDS_2024.find((entry) => entry.slug === 'soldier')!;
+
+function sequence(values: number[]): (maxExclusive: number) => number {
+  let index = 0;
+  return (maxExclusive) => {
+    const value = values[index % values.length];
+    index += 1;
+    return value % maxExclusive;
+  };
+}
+
+function completeDwarfFighter2024(): BuilderDraft {
+  const draft = blankDraft('2024');
+  draft.name = 'Brom Ironfist';
+  draft.speciesSlug = 'dwarf';
+  draft.backgroundSlug = 'soldier';
+  draft.classSlug = 'fighter';
+  draft.choices = {
+    'species:languages': ['Elvish', 'Giant'],
+    'class:skill-proficiencies': ['athletics', 'perception'],
+    'class:fighting-style': ['Defense'],
+    'class:weapon-mastery': ['Greatsword', 'Flail', 'Longsword'],
+  };
+  draft.backgroundAsiMode = '+2/+1';
+  draft.backgroundAsiPlus2 = 'str';
+  draft.backgroundAsiPlus1 = ['con'];
+  draft.abilityMethod = 'point-buy';
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+  draft.classLevel = 1;
+  draft.details.alignment = 'Lawful Good';
+  draft.details.lifestyle = 'Modest';
+  draft.details.eyes = 'Hazel';
+  draft.details.skin = 'Weathered';
+  draft.details.hair = 'Black';
+  draft.details.personality = 'Stubborn but loyal.';
+  draft.details.notes = 'Owes a debt to the temple.';
+  draft.details.allies = 'Order of the Silver Anvil';
+  draft.avatarBase64 = 'data:image/webp;base64,AAAA';
+  draft.equipment.classPack = 'A';
+  draft.equipment.backgroundMode = 'equipment';
+  draft.equipment.otherPossessions = 'A cracked holy symbol from home.';
+  // Fighter pack A 4 GP + Soldier background 14 GP.
+  draft.equipment.coins = { cp: 0, sp: 0, ep: 0, gp: 18, pp: 0 };
+  return draft;
+}
+
+function completeHillDwarfCleric2014(): BuilderDraft {
+  const draft = blankDraft('2014');
+  draft.name = 'Hilda Stoneheart';
+  draft.speciesSlug = 'dwarf';
+  draft.backgroundSlug = 'acolyte';
+  draft.classSlug = 'cleric';
+  draft.choices = {
+    'species:subrace': ['Hill Dwarf'],
+    'species:tool-proficiency': ["Smith's Tools"],
+    'background:skill-proficiencies': ['insight', 'religion'],
+    'background:languages': ['Elvish', 'Giant'],
+    'class:skill-proficiencies': ['history', 'medicine'],
+    'class:divine-domain': ['Life'],
+  };
+  draft.classLevel = 1;
+  draft.equipment.classPack = 'A';
+  // Cleric pack A 15 GP + Acolyte 15 GP.
+  draft.equipment.coins = { cp: 0, sp: 0, ep: 0, gp: 30, pp: 0 };
+  return draft;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Catalog service + data integrity                                           */
+/* -------------------------------------------------------------------------- */
+
+test('catalog service serves both rulesets from the local dataset', async () => {
+  const species2024 = await getSpecies({ ruleset: '2024' });
+  const species2014 = await getSpecies({ ruleset: '2014' });
+  assert.equal(species2024.length, 10);
+  assert.equal(species2014.length, 9);
+  assert.equal((await getSpecies({ ruleset: 'all' })).length, 19);
+  assert.deepEqual(
+    species2024.map((entry) => entry.slug),
+    ['aasimar', 'dragonborn', 'dwarf', 'elf', 'gnome', 'goliath', 'halfling', 'human', 'orc', 'tiefling'],
+  );
+  assert.equal((await getSpecies({ ruleset: 'all', q: 'DRAGON' })).length, 2);
+  assert.equal((await getSpecies({ ruleset: '2014', q: 'elf' })).every((entry) => entry.ruleset === '2014'), true);
+  assert.equal((await getSpeciesBySlug('dwarf', '2014'))?.ruleset, '2014');
+  assert.equal((await getSpeciesBySlug('aasimar', '2014')), null);
+  assert.equal(await getSpeciesBySlug('not-a-species', 'all'), null);
+
+  const classes2024 = await getClasses({ ruleset: '2024' });
+  const classes2014 = await getClasses({ ruleset: '2014' });
+  assert.deepEqual(classes2024.map((entry) => entry.slug).sort(), [...CORE_CLASS_SLUGS].sort());
+  assert.deepEqual(classes2014.map((entry) => entry.slug).sort(), [...CORE_CLASS_SLUGS].sort());
+  assert.equal((await getClassBySlug('wizard', '2024'))?.hitDie, 6);
+  assert.equal((await getClassBySlug('wizard', '2014'))?.ruleset, '2014');
+  assert.equal(await getClassBySlug('artificer', 'all'), null);
+
+  const backgrounds2024 = await getBackgrounds({ ruleset: '2024' });
+  const backgrounds2014 = await getBackgrounds({ ruleset: '2014' });
+  assert.equal(backgrounds2024.filter((entry) => !entry.custom).length, 16);
+  assert.equal(backgrounds2014.filter((entry) => !entry.custom).length, 13);
+  assert.equal(backgrounds2024.some((entry) => entry.slug === 'custom' && entry.ruleset === '2024'), true);
+  assert.equal(backgrounds2014.some((entry) => entry.slug === 'custom' && entry.ruleset === '2014'), true);
+  // Custom Background sits at the end of each edition.
+  assert.equal((await getBackgrounds({ ruleset: '2024' })).at(-1)?.custom, true);
+  assert.equal((await getBackgroundBySlug('custom', '2014'))?.custom, true);
+  assert.equal((await getBackgroundBySlug('sage', '2014'))?.name, 'Sage');
+  assert.equal((await getBackgrounds({ ruleset: 'all', q: 'sage' })).length, 2);
+});
+
+test('class catalog data is well formed for every entry', () => {
+  for (const klass of [...CLASSES_2024, ...CLASSES_2014]) {
+    assert.ok(klass.tagline.length > 0, `${klass.slug} ${klass.ruleset} tagline`);
+    assert.ok(klass.hitDie >= 6 && klass.hitDie <= 12, `${klass.slug} hit die`);
+    assert.ok(klass.savingThrows.length === 2, `${klass.slug} saving throws`);
+    assert.ok(klass.features.some((feature) => (feature.level ?? 1) === 1), `${klass.slug} ${klass.ruleset} has level 1 features`);
+    const skills = klass.features.find((feature) => feature.id === 'skill-proficiencies');
+    assert.ok(skills?.choice && skills.choice.required && (skills.choice.count ?? 0) >= 2, `${klass.slug} ${klass.ruleset} skill choice`);
+    for (const feature of klass.features) {
+      assert.ok(feature.id && feature.name && feature.description, `${klass.slug} ${feature.id}`);
+      if (feature.choice) {
+        assert.ok((feature.choice.options ?? []).length > 0, `${klass.slug} ${feature.id} choice needs options`);
+        if (feature.choice.kind === 'multi') assert.ok((feature.choice.count ?? 0) >= 1, `${klass.slug} ${feature.id} count`);
+      }
+    }
+  }
+  // PHB 2014 classes have no Weapon Mastery feature; PHB 2024 martial classes do.
+  assert.equal(CLASSES_2014.some((klass) => klass.features.some((feature) => feature.id === 'weapon-mastery')), false);
+  assert.equal(CLASSES_2024.find((klass) => klass.slug === 'fighter')?.features.some((feature) => feature.id === 'weapon-mastery'), true);
+});
+
+test('background catalog data is well formed for every entry', () => {
+  for (const background of [...BACKGROUNDS_2024, ...BACKGROUNDS_2014]) {
+    assert.ok(background.summary.length > 0);
+    if (background.ruleset === '2024') {
+      assert.equal(background.abilityScores?.length, 3, `${background.slug} has three ability options`);
+      assert.ok(background.originFeat?.name, `${background.slug} origin feat`);
+      assert.equal(background.skills?.length, 2, `${background.slug} fixed skills`);
+      assert.ok(background.toolProficiency, `${background.slug} tool`);
+      assert.equal(background.goldAlternative, 50, `${background.slug} gold alternative`);
+      assert.ok((background.equipment ?? []).length > 0, `${background.slug} gear`);
+    } else {
+      assert.equal(background.skillChoices?.count, 2, `${background.slug} skill choices`);
+      assert.ok(background.feature?.name, `${background.slug} feature`);
+    }
+  }
+  const custom = customBackground('2024');
+  assert.equal(custom.custom, true);
+  assert.equal(custom.abilityScores?.length, 6);
+  assert.equal(custom.skillChoices?.count, 2);
+  assert.equal(backgroundTraits(custom).some((trait) => trait.id === 'tool-proficiencies'), true);
+});
+
+test('starting equipment endpoint data returns (A) gear and (B) gold for every core class', async () => {
+  for (const ruleset of ['2014', '2024'] as const) {
+    for (const slug of CORE_CLASS_SLUGS) {
+      const result = await getEquipmentByClass(slug, ruleset);
+      assert.ok(result, `${ruleset} ${slug} equipment`);
+      assert.equal(result?.packs.length, 2, `${ruleset} ${slug} pack count`);
+      const [packA, packB] = result!.packs;
+      assert.equal(packA.id, 'A');
+      assert.equal(packA.goldOnly, undefined);
+      assert.ok(packA.items.length >= 2, `${ruleset} ${slug} pack A items`);
+      assert.ok(packA.label.length > 10, `${ruleset} ${slug} pack A label`);
+      assert.equal(packB.id, 'B');
+      assert.equal(packB.goldOnly, true);
+      assert.ok((packB.gold ?? 0) > 0, `${ruleset} ${slug} pack B gold`);
+    }
+  }
+  const barbarian = await getEquipmentByClass('barbarian', '2024');
+  assert.equal(barbarian?.packs[0].label, 'Greataxe, 4 Handaxes, Explorer\u2019s Pack, and 15 GP');
+  assert.equal(barbarian?.packs[0].gold, 15);
+  assert.equal(barbarian?.packs[1].label, '75 GP');
+  assert.equal(await getEquipmentByClass('not-a-class', '2024'), null);
+});
+
+test('asset manifest exposes no image paths until files exist, but keeps expected paths', () => {
+  assert.equal(SPECIES_ASSETS.dragonborn.portrait, null);
+  assert.equal(SPECIES_ASSETS.dragonborn.logo, null);
+  assert.equal(SPECIES_ASSETS.dragonborn.expectedPortraitPath, '/images/species/dragonborn.webp');
+  assert.equal(SPECIES_ASSETS.dragonborn.expectedLogoPath, '/images/species/logos/dragonborn.webp');
+  assert.equal(CLASS_ASSETS.barbarian.logo, null);
+  assert.equal(CLASS_ASSETS.barbarian.expectedLogoPath, '/images/classes/barbarian.webp');
+  for (const slug of ['aasimar', 'dwarf', 'human', 'tiefling']) assert.ok(SPECIES_ASSETS[slug], `species asset ${slug}`);
+  for (const slug of CORE_CLASS_SLUGS) assert.ok(CLASS_ASSETS[slug], `class asset ${slug}`);
+  assert.equal(assetSrc('species-portrait', 'dragonborn'), null);
+  assert.equal(assetSrc('species-logo', 'dwarf'), null);
+  assert.equal(assetSrc('class-logo', 'wizard'), null);
+  assert.equal(assetSrc('class-logo', 'unknown'), null);
+  assert.equal(expectedAssetPath('species-portrait', 'elf'), '/images/species/elf.webp');
+});
+
+/* -------------------------------------------------------------------------- */
+/* Abilities                                                                  */
+/* -------------------------------------------------------------------------- */
+
+test('point buy uses the standard cost table and a 27 point budget', () => {
+  const expected: Record<number, number> = { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 };
+  for (const [score, cost] of Object.entries(expected)) assert.equal(pointBuyCost(Number(score)), cost);
+  assert.equal(pointBuyCost(7), null);
+  assert.equal(pointBuyCost(16), null);
+  assert.equal(pointBuyCost(12.5), null);
+  assert.equal(pointBuyRemaining({ str: 15, dex: 15, con: 15, int: 8, wis: 8, cha: 8 }), 0);
+  assert.equal(pointBuyRemaining({ str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 }), 0);
+  assert.equal(pointBuyRemaining({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 }), 27);
+  assert.equal(pointBuyRemaining({ str: 15, dex: 15, con: 15, int: 15, wis: 8, cha: 8 }), -9);
+});
+
+test('ability breakdown applies 2024 background increases (+2/+1 and +1/+1/+1)', () => {
+  const acolyte = BACKGROUNDS_2024.find((entry) => entry.slug === 'acolyte')!;
+  const species = null;
+  const draft = blankDraft('2024');
+  draft.abilityMethod = 'point-buy';
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+  draft.backgroundAsiMode = '+2/+1';
+  draft.backgroundAsiPlus2 = 'int';
+  draft.backgroundAsiPlus1 = ['wis'];
+
+  const rows = abilityBreakdown(draft, species, acolyte);
+  assert.equal(rows.str.total, 15);
+  assert.equal(rows.int.total, 12);
+  assert.equal(rows.wis.total, 13);
+  assert.equal(rows.wis.modifier, 1);
+  assert.equal(rows.cha.modifier, -1);
+
+  draft.backgroundAsiMode = '+1/+1/+1';
+  const even = abilityBreakdown(draft, species, acolyte);
+  assert.equal(even.int.total, 11);
+  assert.equal(even.wis.total, 13);
+  assert.equal(even.cha.total, 9);
+  assert.equal(even.str.total, 15);
+
+  // +1 cannot reuse the +2 ability.
+  draft.backgroundAsiMode = '+2/+1';
+  draft.backgroundAsiPlus2 = 'int';
+  draft.backgroundAsiPlus1 = ['int'];
+  assert.deepEqual(backgroundAbilityBonuses(draft, acolyte), { int: 2 });
+
+  // An ability outside the background list is ignored.
+  draft.backgroundAsiPlus2 = 'str';
+  draft.backgroundAsiPlus1 = ['wis'];
+  assert.deepEqual(backgroundAbilityBonuses(draft, acolyte), { wis: 1 });
+
+  // 2014 backgrounds never grant ability increases.
+  const sage = BACKGROUNDS_2014.find((entry) => entry.slug === 'sage')!;
+  draft.backgroundAsiPlus2 = 'int';
+  assert.deepEqual(backgroundAbilityBonuses(draft, sage), {});
+});
+
+test('ability breakdown applies 2014 species increases including subrace and Half-Elf picks', () => {
+  const hillDwarf = blankDraft('2014');
+  hillDwarf.speciesSlug = 'dwarf';
+  hillDwarf.choices = { 'species:subrace': ['Hill Dwarf'] };
+  // Resolve synchronously through the catalog module loaded above.
+  return getSpeciesBySlug('dwarf', '2014').then((species) => {
+    const bonus = speciesAbilityBonuses(hillDwarf, species);
+    assert.deepEqual(bonus, { con: 2, wis: 1 });
+    const mountain = { ...hillDwarf, choices: { 'species:subrace': ['Mountain Dwarf'] } };
+    assert.deepEqual(speciesAbilityBonuses(mountain, species), { con: 2, str: 2 });
+
+    return getSpeciesBySlug('half-elf', '2014').then((halfElf) => {
+      const draft = blankDraft('2014');
+      draft.choices = { 'species:ability-score-increase': ['dex', 'wis'] };
+      assert.deepEqual(speciesAbilityBonuses(draft, halfElf), { cha: 2, dex: 1, wis: 1 });
+      draft.choices = { 'species:ability-score-increase': ['dex', 'dex'] };
+      assert.deepEqual(speciesAbilityBonuses(draft, halfElf), { cha: 2, dex: 2 });
+
+      return getSpeciesBySlug('human', '2014').then((human) => {
+        const humanDraft = blankDraft('2014');
+        assert.deepEqual(speciesAbilityBonuses(humanDraft, human), { str: 1, dex: 1, con: 1, int: 1, wis: 1, cha: 1 });
+        // 2024 species have no fixed ability scores.
+        return getSpeciesBySlug('dwarf', '2024').then((dwarf2024) => {
+          const draft2024 = blankDraft('2024');
+          assert.deepEqual(speciesAbilityBonuses(draft2024, dwarf2024), {});
+        });
+      });
+    });
+  });
+});
+
+test('standard array and override scores feed the final total', () => {
+  const draft = blankDraft('2024');
+  assert.deepEqual(draft.abilityArray, { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 });
+  draft.abilityOther = { str: 1, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
+  draft.abilityOverride = { str: null, dex: null, con: 18, int: null, wis: null, cha: 3 };
+  const rows = abilityBreakdown(draft, null, null);
+  assert.equal(rows.str.total, 16);
+  assert.equal(rows.str.modifier, 3);
+  assert.equal(rows.con.total, 18);
+  assert.equal(rows.con.base, 13);
+  assert.equal(rows.cha.total, 3);
+  assert.equal(rows.cha.modifier, -4);
+});
+
+test('roll 4d6 drop lowest removes one lowest die and uses the random source', () => {
+  // 4d6 faces are 0..5, so +1 gives 1..6: [3, 6, 2, 5] -> drop 2 -> 14.
+  assert.equal(roll4d6DropLowest(sequence([2, 5, 1, 4])), 14);
+  assert.equal(roll4d6DropLowest(sequence([0, 0, 0, 0])), 3);
+  assert.equal(roll4d6DropLowest(sequence([5, 5, 5, 5])), 18);
+  assert.equal(roll4d6DropLowest(sequence([5, 5, 2, 1])), 15);
+});
+
+/* -------------------------------------------------------------------------- */
+/* Validation                                                                 */
+/* -------------------------------------------------------------------------- */
+
+test('a blank draft lists missing required items in the right steps', () => {
+  const draft = blankDraft('2024');
+  const issues = draftIssues(draft, { species: null, background: null, klass: null, equipment: null });
+  assert.equal(issues.species.length, 1);
+  assert.match(issues.species[0], /Choose a species/i);
+  assert.ok(issues.background.some((issue) => /character name/i.test(issue)));
+  assert.ok(issues.background.some((issue) => /Choose a background/i.test(issue)));
+  assert.equal(issues.class.length, 1);
+  assert.equal(issues.abilities.length, 0, 'the default standard array is already valid');
+  assert.equal(issues.equipment.length, 1);
+  assert.equal(firstIncompleteStep(issues), 'species');
+  assert.equal(isDraftComplete(issues), false);
+});
+
+test('choice completeness requires the full count and flags missing picks by step', () => {
+  const draft = completeDwarfFighter2024();
+  const catalog = {
+    species: SPECIES_2024_DWARF,
+    background: SOLDIER_2024,
+    klass: CLASSES_2024.find((entry) => entry.slug === 'fighter')!,
+    equipment: null,
+  };
+  const clean = draftIssues(draft, catalog);
+  assert.deepEqual(clean.species, []);
+  assert.deepEqual(clean.background, []);
+  assert.deepEqual(clean.class, []);
+  assert.deepEqual(clean.abilities, []);
+  assert.deepEqual(clean.equipment, []);
+  assert.equal(isDraftComplete(clean), true);
+  assert.equal(firstIncompleteStep(clean), null);
+
+  // Two languages are required for a 2024 species.
+  draft.choices['species:languages'] = ['Elvish'];
+  const languageChoice = catalog.species.traits.find((trait) => trait.id === 'languages')?.choice;
+  assert.equal(choiceIsComplete(languageChoice, ['Elvish']), false);
+  assert.equal(choiceIsComplete(languageChoice, ['Elvish', 'Giant']), true);
+  assert.equal(choiceIsComplete(languageChoice, ['Elvish', 'Giant', 'Orc']), true);
+  assert.equal(draftIssues(draft, catalog).species.length, 1);
+  draft.choices['species:languages'] = ['Elvish', 'Elvish'];
+  assert.equal(draftIssues(draft, catalog).species.length, 1, 'duplicate picks do not count twice');
+  draft.choices['species:languages'] = ['Elvish', 'Giant'];
+
+  // Weapon Mastery needs all three picks.
+  draft.choices['class:weapon-mastery'] = ['Greatsword'];
+  assert.match(draftIssues(draft, catalog).class.join(' '), /Weapon Mastery: pick 2 more/i);
+  draft.choices['class:weapon-mastery'] = ['Greatsword', 'Flail', 'Longsword'];
+
+  // +1 cannot repeat the +2 ability.
+  draft.backgroundAsiPlus2 = 'str';
+  draft.backgroundAsiPlus1 = ['str'];
+  assert.match(draftIssues(draft, catalog).background.join(' '), /\+1 ability/i);
+  draft.backgroundAsiPlus1 = ['con'];
+
+  // Character name is required.
+  draft.name = '   ';
+  assert.match(draftIssues(draft, catalog).background.join(' '), /character name/i);
+});
+
+test('draftIssues validates each ability method', () => {
+  const draft = completeDwarfFighter2024();
+  const base = {
+    species: SPECIES_2024_DWARF,
+    background: BACKGROUNDS_2024.find((entry) => entry.slug === 'acolyte')!,
+    klass: CLASSES_2024.find((entry) => entry.slug === 'fighter')!,
+    equipment: null,
+  };
+  // Point buy must spend all 27 points.
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 10, cha: 8 };
+  assert.match(draftIssues(draft, base).abilities.join(' '), /spend all 27 points \(2 left\)/i);
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+  assert.deepEqual(draftIssues(draft, base).abilities, []);
+  draft.abilityBase = { ...draft.abilityBase, str: 16 };
+  assert.match(draftIssues(draft, base).abilities.join(' '), /between 8 and 15/i);
+
+  // Manual scores must stay 1..20.
+  draft.abilityMethod = 'manual';
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+  assert.deepEqual(draftIssues(draft, base).abilities, []);
+  draft.abilityBase = { ...draft.abilityBase, cha: 21 };
+  assert.match(draftIssues(draft, base).abilities.join(' '), /between 1 and 20/i);
+
+  // Standard Array needs each pool value exactly once.
+  draft.abilityMethod = 'standard-array';
+  assert.deepEqual(draftIssues(draft, base).abilities, []);
+  draft.abilityArray = { str: 15, dex: 15, con: 13, int: 12, wis: 10, cha: 8 };
+  assert.match(draftIssues(draft, base).abilities.join(' '), /Standard Array/i);
+});
+
+/* -------------------------------------------------------------------------- */
+/* Draft normalization + mapping                                              */
+/* -------------------------------------------------------------------------- */
+
+test('normalizeDraft falls back safely and draftFromCharacter resumes saved state', () => {
+  const safe = normalizeDraft(null);
+  assert.equal(safe.ruleset, '2024');
+  assert.equal(safe.step, 0);
+  assert.equal(safe.equipment.classPack, null);
+  assert.deepEqual(safe.choices, {});
+
+  const cleaned = normalizeDraft({
+    ruleset: '2014',
+    step: 99,
+    classLevel: 50,
+    name: 'X'.repeat(500),
+    abilityMethod: 'point-buy',
+    abilityBase: { str: 99, dex: 'abc', con: 14 },
+    abilityOverride: { con: 25, cha: '' },
+    builderUnknown: true,
+    choices: { 'class:skills': ['a', 7, 'b'] },
+    avatarBase64: 'https://example.com/x.png',
+    equipment: { classPack: 'Z', items: [{ name: 'Rope', quantity: 2, weight: 10 }, { name: '' }] },
+  });
+  assert.equal(cleaned.ruleset, '2014');
+  assert.equal(cleaned.step, 5);
+  assert.equal(cleaned.classLevel, 20);
+  assert.equal(cleaned.name.length, 120);
+  assert.equal(cleaned.abilityBase.str, 20);
+  assert.equal(cleaned.abilityBase.dex, 14);
+  assert.equal(cleaned.abilityBase.con, 14);
+  assert.deepEqual(cleaned.abilityOverride, { str: null, dex: null, con: 25, int: null, wis: null, cha: null });
+  assert.equal(cleaned.avatarBase64, null);
+  assert.equal(cleaned.equipment.classPack, null);
+  assert.equal(cleaned.equipment.items.length, 1);
+  assert.equal(cleaned.equipment.items[0].quantity, 2);
+  assert.deepEqual(cleaned.choices['class:skills'], ['a', '7', 'b']);
+
+  const character = blankCharacter();
+  character.name = 'Old Name';
+  character.id = 'fixed-id';
+  const draft = draftFromCharacter(character);
+  assert.equal(draft.name, 'Old Name');
+  character.name = 'Unnamed Adventurer';
+  assert.equal(draftFromCharacter(character).name, '', 'the default placeholder name is not copied');
+
+  character.builder_state = { ...completeDwarfFighter2024(), step: 3 };
+  const resumed = draftFromCharacter(character);
+  assert.equal(resumed.name, 'Brom Ironfist');
+  assert.equal(resumed.step, 3);
+  assert.equal(resumed.choices['class:weapon-mastery'].length, 3);
+});
+
+test('2024 draft maps to a complete Dwarf Fighter sheet through one door', async () => {
+  const draft = completeDwarfFighter2024();
+  const [species, background, klass, equipment] = await Promise.all([
+    getSpeciesBySlug('dwarf', '2024'),
+    getBackgroundBySlug('soldier', '2024'),
+    getClassBySlug('fighter', '2024'),
+    getEquipmentByClass('fighter', '2024'),
+  ]);
+  const catalog = { species, background, klass, equipment };
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.species, []);
+  assert.deepEqual(issues.background, []);
+  assert.deepEqual(issues.class, []);
+  assert.deepEqual(issues.abilities, []);
+  assert.deepEqual(issues.equipment, []);
+  assert.equal(isDraftComplete(issues), true);
+
+  const base = blankCharacter();
+  base.id = 'keep-id';
+  base.share_token = 'keep-token';
+  base.share_enabled = true;
+  base.created_at = '2020-01-01T00:00:00.000Z';
+  const character = buildCharacterFromDraft(base, draft, catalog, NOW);
+
+  assert.equal(character.id, 'keep-id');
+  assert.equal(character.share_token, 'keep-token');
+  assert.equal(character.share_enabled, true);
+  assert.equal(character.created_at, '2020-01-01T00:00:00.000Z');
+  assert.equal(character.updated_at, NOW.toISOString());
+  assert.equal(character.name, 'Brom Ironfist');
+  assert.equal(character.species, 'Dwarf');
+  assert.equal(character.class_line, 'Fighter 1');
+  assert.equal(character.level, 1);
+  assert.equal(character.proficiency_bonus, 2);
+  assert.equal(character.ruleset, '2024');
+  assert.equal(character.ruleset_source, 'PHB 2024');
+  assert.equal(character.ability_method, 'point-buy');
+  assert.equal(character.is_complete, true);
+  assert.equal(character.builder_state?.name, 'Brom Ironfist');
+  assert.equal(character.avatar_base64, 'data:image/webp;base64,AAAA');
+  assert.equal(character.subtitle, 'Dwarf Fighter 1');
+
+  // Abilities: point buy + background +2 STR / +1 CON.
+  assert.deepEqual(character.ability_scores, { str: 17, dex: 13, con: 15, int: 10, wis: 12, cha: 8 });
+  // Saves: Fighter = STR, CON.
+  assert.equal(character.saving_throws.str.proficient, true);
+  assert.equal(character.saving_throws.con.proficient, true);
+  assert.equal(character.saving_throws.dex.proficient, false);
+  // Skills: Soldier (Athletics, Intimidation) + Fighter picks (Athletics, Perception) collapse to three.
+  const proficient = Object.entries(character.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort();
+  assert.deepEqual(proficient, ['athletics', 'intimidation', 'perception']);
+
+  // HP = d10 + CON 2 + Dwarven Toughness 1 at level 1.
+  assert.equal(character.max_hp, 13);
+  assert.equal(character.current_hp, 13);
+  // AC = Chain Mail 16 (DEX does not apply).
+  assert.equal(character.ac, 16);
+  assert.equal(character.speed, 30);
+  assert.deepEqual(character.character_details, { lifestyle: 'Modest', eyes: 'Hazel', skin: 'Weathered', hair: 'Black' });
+  assert.deepEqual(character.proficiencies, {
+    armor: 'Light Armor, Medium Armor, Heavy Armor, Shields',
+    weapons: 'Simple Weapons, Martial Weapons',
+    tools: 'Gaming Set',
+    languages: 'Common, Elvish, Giant',
+  });
+  assert.equal(character.spells.ability, 'cha');
+  assert.equal(character.spells.className, 'Fighter');
+
+  // Inventory: Fighter pack A (5 rows) + Soldier gear (7 rows); coins 4 + 14 GP.
+  assert.equal(character.inventory.items.length, 12);
+  const names = character.inventory.items.map((item) => item.name);
+  for (const expectedName of ['Chain Mail', 'Greatsword', 'Flail', 'Javelin', 'Dungeoneer\u2019s Pack', 'Spear', 'Shortbow', 'Arrows (20)', 'Gaming Set', 'Healer\u2019s Kit', 'Quiver', 'Traveler\u2019s Clothes']) {
+    assert.ok(names.includes(expectedName), `inventory has ${expectedName}`);
+  }
+  assert.equal(character.inventory.items.find((item) => item.name === 'Javelin')?.quantity, 8);
+  assert.equal(character.inventory.items.find((item) => item.name === 'Chain Mail')?.category, 'equipment');
+  assert.equal(character.inventory.items.find((item) => item.name === 'Quiver')?.category, 'backpack');
+  assert.deepEqual(character.inventory.coins, { cp: 0, sp: 0, ep: 0, gp: 18, pp: 0 });
+  assert.deepEqual(character.currency, character.inventory.coins);
+
+  // Actions: one per weapon with damage, using STR (DEX for the Shortbow) and the proficiency bonus.
+  const actionNames = character.actions.map((action) => action.name);
+  assert.deepEqual(actionNames, ['Greatsword', 'Flail', 'Javelin', 'Spear', 'Shortbow']);
+  const greatsword = character.actions.find((action) => action.name === 'Greatsword')!;
+  assert.equal(greatsword.damage, '2d6+3');
+  assert.equal(greatsword.damageType, 'Slashing');
+  assert.equal(greatsword.attackBonus, 5);
+  assert.equal(greatsword.mastery?.name, 'Graze');
+  assert.equal(greatsword.category, 'attack');
+  const javelin = character.actions.find((action) => action.name === 'Javelin')!;
+  assert.equal(javelin.damage, '1d6+3');
+  assert.equal(javelin.range, '30/120 ft.');
+  const shortbow = character.actions.find((action) => action.name === 'Shortbow')!;
+  assert.equal(shortbow.attackBonus, 3, 'DEX +1 and proficiency +2');
+  assert.equal(shortbow.damage, '1d6+1');
+  assert.equal(shortbow.type, 'Ranged Weapon');
+
+  // Features: species traits + origin feat + Fighter level 1 features.
+  const featureNames = character.features.map((feature) => feature.name);
+  for (const expectedName of ['Dwarven Resilience', 'Dwarven Toughness', 'Stonecunning', 'Savage Attacker', 'Fighting Style', 'Second Wind', 'Weapon Mastery']) {
+    assert.ok(featureNames.includes(expectedName), `feature ${expectedName}`);
+  }
+  assert.equal(featureNames.includes('Action Surge'), false, 'level 2 feature is not included at level 1');
+  assert.equal(featureNames.includes('Danger Sense'), false);
+  const mastery = character.features.find((feature) => feature.name === 'Weapon Mastery')!;
+  assert.match(mastery.description, /Greatsword, Flail, Longsword/);
+  assert.equal(character.features.find((feature) => feature.category === 'feat')?.name, 'Savage Attacker');
+
+  // Background, details, extras, notes.
+  assert.equal(character.background.background, 'Soldier');
+  assert.equal(character.background.species, 'Dwarf');
+  assert.equal(character.background.originFeat, 'Savage Attacker');
+  assert.equal(character.background.alignment, 'Lawful Good');
+  assert.equal(character.background.size, 'Medium');
+  assert.equal(character.background.appearance, 'Eyes: Hazel · Skin: Weathered · Hair: Black');
+  assert.equal(character.background.personality, 'Stubborn but loyal.');
+  assert.equal(character.extras.allies, 'Order of the Silver Anvil');
+  assert.equal(character.extras.other, 'A cracked holy symbol from home.');
+  assert.equal(character.notes.length, 1);
+  assert.equal(character.notes[0].body, 'Owes a debt to the temple.');
+
+  // The saved sheet survives the normalizer (database round trip).
+  const roundTripped = normalizeCharacter(JSON.parse(JSON.stringify(character)));
+  assert.equal(roundTripped.is_complete, true);
+  assert.equal(roundTripped.ruleset_source, 'PHB 2024');
+  assert.equal(roundTripped.ability_method, 'point-buy');
+  assert.deepEqual(roundTripped.currency, character.currency);
+  assert.equal(roundTripped.builder_state?.classSlug, 'fighter');
+  assert.deepEqual(roundTripped.character_details, character.character_details);
+});
+
+test('2014 draft maps Hill Dwarf Cleric with subrace, fixed ASI, armor, and 2014 feature text', async () => {
+  const draft = completeHillDwarfCleric2014();
+  const [species, background, klass, equipment] = await Promise.all([
+    getSpeciesBySlug('dwarf', '2014'),
+    getBackgroundBySlug('acolyte', '2014'),
+    getClassBySlug('cleric', '2014'),
+    getEquipmentByClass('cleric', '2014'),
+  ]);
+  const catalog = { species, background, klass, equipment };
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.species, []);
+  assert.deepEqual(issues.background, []);
+  assert.deepEqual(issues.class, []);
+  assert.deepEqual(issues.equipment, []);
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(character.ruleset, '2014');
+  assert.equal(character.ruleset_source, 'PHB 2014');
+  assert.equal(character.class_line, 'Cleric 1');
+  assert.equal(character.subtitle, 'Dwarf Cleric 1');
+
+  // Standard array (STR 15, DEX 14, CON 13, INT 12, WIS 10, CHA 8) + Dwarf CON +2 + Hill Dwarf WIS +1.
+  assert.deepEqual(character.ability_scores, { str: 15, dex: 14, con: 15, int: 12, wis: 11, cha: 8 });
+  // HP = d8 + CON 2 + Hill Dwarf toughness 1.
+  assert.equal(character.max_hp, 11);
+  assert.equal(character.current_hp, 11);
+  // AC = Scale Mail 14 + DEX (max 2) + Shield 2.
+  assert.equal(character.ac, 18);
+  assert.equal(character.speed, 25);
+  assert.equal(character.senses.extras, 'Darkvision 60 ft.');
+  assert.equal(character.saving_throws.wis.proficient, true);
+  assert.equal(character.saving_throws.cha.proficient, true);
+
+  const proficient = Object.entries(character.skills).filter(([, entry]) => entry.proficient).map(([id]) => id).sort();
+  assert.deepEqual(proficient, ['history', 'insight', 'medicine', 'religion']);
+  assert.equal(character.proficiencies.tools, "Smith's Tools");
+  assert.equal(character.proficiencies.languages, 'Common, Dwarvish, Elvish, Giant');
+  assert.equal(character.proficiencies.armor, 'Light Armor, Medium Armor, Shields');
+  assert.equal(character.defenses.resistances, 'Poison');
+  assert.equal(character.inventory.coins.gp, 30, 'Cleric pack 15 GP + Acolyte 15 GP');
+
+  const names = character.inventory.items.map((item) => item.name);
+  for (const expectedName of ['Scale Mail', 'Shield', 'Mace', 'Priest\u2019s Pack', 'Robe', 'Common Clothes']) {
+    assert.ok(names.includes(expectedName), `inventory has ${expectedName}`);
+  }
+  const mace = character.actions.find((action) => action.name === 'Mace')!;
+  assert.equal(mace.attackBonus, 4, 'STR +2 and proficiency +2');
+  assert.equal(mace.damage, '1d6+2');
+  assert.equal(mace.mastery, null, '2014 sheets do not use Weapon Mastery');
+
+  const featureNames = character.features.map((feature) => feature.name);
+  assert.ok(featureNames.includes('Subrace'));
+  assert.ok(featureNames.includes('Divine Domain'));
+  assert.equal(featureNames.includes('Weapon Mastery'), false);
+  assert.equal(featureNames.includes('Channel Divinity'), false, 'level 2 feature is folded away at level 1');
+  const domain = character.features.find((feature) => feature.name === 'Divine Domain')!;
+  assert.match(domain.description, /Chosen Divine Domain: Life Domain\./);
+  assert.equal(character.background.background, 'Acolyte');
+  assert.equal(character.background.originFeat, '', '2014 backgrounds have a feature, not an origin feat');
+  assert.equal(character.features.some((feature) => feature.name === 'Shelter of the Faithful'), true);
+
+  // Raising the level unlocks higher features and more Hit Points.
+  draft.classLevel = 2;
+  const leveled = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(leveled.class_line, 'Cleric 2');
+  assert.equal(leveled.level, 2);
+  assert.equal(leveled.proficiency_bonus, 2);
+  assert.equal(leveled.max_hp, 19, '11 + average d8 (5) + CON 2 + Dwarven Toughness 1');
+  assert.equal(leveled.features.some((feature) => feature.name === 'Channel Divinity'), true);
+  assert.equal(leveled.features.some((feature) => feature.name === 'Destroy Undead'), false);
+
+  draft.classLevel = 5;
+  const veteran = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(veteran.proficiency_bonus, 3);
+  assert.equal(veteran.features.some((feature) => feature.name === 'Destroy Undead'), true);
+});
+
+test('custom background, gold choices, Clear All, and manual items map correctly', async () => {
+  const draft = blankDraft('2024');
+  draft.name = 'Nyx';
+  draft.speciesSlug = 'human';
+  draft.backgroundSlug = 'custom';
+  draft.classSlug = 'rogue';
+  draft.choices = {
+    'species:languages': ['Elvish', 'Orc'],
+    'species:skillful': ['stealth'],
+    'species:versatile': ['Lucky'],
+    'background:skill-proficiencies': ['acrobatics', 'deception'],
+    'background:tool-proficiencies': ['Disguise Kit'],
+    'class:skill-proficiencies': ['investigation', 'perception', 'sleight-of-hand', 'stealth'],
+    'class:weapon-mastery': ['Dagger', 'Shortsword'],
+  };
+  draft.backgroundAsiMode = '+1/+1/+1';
+  draft.backgroundCustom = {
+    name: 'Airship Mechanic',
+    originFeatName: 'Skilled',
+    originFeatDescription: 'Gain proficiency in three skills or tools.',
+    featureName: '',
+    featureDescription: '',
+    tool: 'Tinker\u2019s Tools',
+    equipmentText: 'Goggles and a wrench',
+  };
+  draft.abilityMethod = 'manual';
+  draft.abilityBase = { str: 8, dex: 15, con: 12, int: 13, wis: 10, cha: 14 };
+  draft.classLevel = 3;
+  draft.equipment.classPack = 'B';
+  draft.equipment.backgroundMode = 'gold';
+  draft.equipment.coins = { cp: 0, sp: 0, ep: 0, gp: 150, pp: 0 };
+  draft.equipment.items = [{ id: 'manual-1', name: 'Thieves\u2019 Tools', category: 'equipment', description: '', quantity: 1, weight: 1, cost: '', equipped: true, attuned: false, notes: '', properties: ['Finesse'], source: 'Added manually', tags: ['Weapon'], damage: '1d4', damageType: 'Piercing', range: '20/60 ft.' }];
+  draft.equipment.otherPossessions = 'A brass compass.';
+
+  const [species, background, klass, equipment] = await Promise.all([
+    getSpeciesBySlug('human', '2024'),
+    getBackgroundBySlug('custom', '2024'),
+    getClassBySlug('rogue', '2024'),
+    getEquipmentByClass('rogue', '2024'),
+  ]);
+  const catalog = { species, background, klass, equipment };
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.background, [], 'custom background name and ASI choices satisfy step 2');
+  assert.deepEqual(issues.class, [], 'rogue subclass is level 3 and has its own choice');
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(character.ruleset_source, 'Custom');
+  assert.equal(character.background.background, 'Airship Mechanic');
+  assert.equal(character.background.originFeat, 'Skilled');
+  // +1 to three abilities chosen by the custom background (all six are available): STR, DEX, CON.
+  assert.deepEqual(character.ability_scores, { str: 9, dex: 16, con: 13, int: 13, wis: 10, cha: 14 });
+  assert.equal(character.features.some((feature) => feature.name === 'Skilled'), true);
+  assert.equal(character.features.some((feature) => feature.name === 'Lucky'), true, 'Human Versatile origin feat becomes a feature');
+  assert.equal(character.proficiencies.tools, 'Thieves\u2019 Tools, Disguise Kit, Tinker\u2019s Tools');
+  assert.equal(character.skills.stealth.proficient, true);
+  assert.equal(character.skills.acrobatics.proficient, true);
+  assert.equal(character.skills.deception.proficient, true);
+  assert.equal(character.skills.investigation.proficient, true);
+
+  // Manual mode: +1/+1/+1 on STR/DEX/CON, and Rogue pack B is gold only.
+  assert.equal(character.inventory.items.length, 1);
+  assert.equal(character.inventory.items[0].name, 'Thieves\u2019 Tools');
+  assert.deepEqual(character.inventory.coins, { cp: 0, sp: 0, ep: 0, gp: 150, pp: 0 });
+  assert.equal(character.extras.other, 'A brass compass.');
+  // Level 3 Rogue: Sneak Attack is 2d6 in the text, Cunning Action is unlocked, subclass choice is required.
+  assert.equal(character.features.some((feature) => feature.name === 'Cunning Action'), true);
+  assert.equal(character.features.some((feature) => feature.name === 'Subclass Feature'), true);
+});
+
+test('equipment helpers derive pack items and coins from the current choice', async () => {
+  const barbarian = await getEquipmentByClass('barbarian', '2024');
+  const acolyte = BACKGROUNDS_2024.find((entry) => entry.slug === 'acolyte')!;
+  const draft = blankDraft('2024');
+  draft.classSlug = 'barbarian';
+  draft.backgroundSlug = 'acolyte';
+
+  draft.equipment.classPack = 'A';
+  draft.equipment.backgroundMode = 'equipment';
+  assert.deepEqual(recommendedEquipmentCoins(draft, acolyte, barbarian), { cp: 0, sp: 0, ep: 0, gp: 23, pp: 0 });
+  assert.equal(draftInventoryItems(draft, acolyte, null, barbarian).length, 8, '3 barbarian pack items + 5 acolyte items');
+
+  draft.equipment.classPack = 'B';
+  draft.equipment.backgroundMode = 'gold';
+  assert.deepEqual(recommendedEquipmentCoins(draft, acolyte, barbarian), { cp: 0, sp: 0, ep: 0, gp: 125, pp: 0 });
+  assert.equal(draftInventoryItems(draft, acolyte, null, barbarian).length, 0, 'gold options add no items');
+
+  draft.equipment.backgroundMode = 'none';
+  assert.deepEqual(recommendedEquipmentCoins(draft, acolyte, barbarian), { cp: 0, sp: 0, ep: 0, gp: 75, pp: 0 });
+  assert.equal(draftInventoryItems(draft, acolyte, null, barbarian).length, 0, 'Clear All removes background gear too');
+
+  draft.equipment.classPack = 'skip';
+  assert.equal(draftInventoryItems(draft, acolyte, null, barbarian).length, 0);
+});
+

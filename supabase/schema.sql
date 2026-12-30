@@ -90,6 +90,67 @@ begin
 end;
 $$;
 
+-- ---------------------------------------------------------------------------
+-- Character Builder Wizard columns (draft, details, completion)
+-- Only the owner can write these: the owner-only policy below still covers them, and
+-- update_shared_hp still changes only current_hp, temp_hp, and updated_at.
+-- get_shared_character returns every column except owner_id and share_token, so shared
+-- reads include these fields automatically. No extra policy or grant is needed.
+-- ---------------------------------------------------------------------------
+alter table public.characters add column if not exists ruleset_source text;
+alter table public.characters add column if not exists character_details jsonb not null default '{}'::jsonb;
+alter table public.characters add column if not exists builder_state jsonb;
+alter table public.characters add column if not exists ability_method text;
+alter table public.characters add column if not exists currency jsonb not null default '{"cp":0,"sp":0,"ep":0,"gp":0,"pp":0}'::jsonb;
+alter table public.characters add column if not exists is_complete boolean not null default false;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_ruleset_source_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_ruleset_source_check check (
+        ruleset_source is null or ruleset_source in ('PHB 2024', 'PHB 2014', 'Custom')
+      );
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_ability_method_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_ability_method_check check (
+        ability_method is null or ability_method in ('standard-array', 'manual', 'point-buy')
+      );
+  end if;
+
+  -- Keep the wizard draft small (a 320x320 portrait data URL plus around 150 KB of JSON).
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_builder_state_size_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_builder_state_size_check check (
+        builder_state is null or pg_column_size(builder_state) <= 200000
+      );
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'characters_currency_check'
+      and conrelid = 'public.characters'::regclass
+  ) then
+    alter table public.characters
+      add constraint characters_currency_check check (jsonb_typeof(currency) = 'object');
+  end if;
+end;
+$$;
+
 -- Keep updated_at honest even for direct owner updates.
 create or replace function public.touch_characters_updated_at()
 returns trigger

@@ -1,5 +1,18 @@
+import type { BuilderDraft } from './builder/types';
+
 export type Ruleset = '2024' | '2014';
 export type RulesetFilter = Ruleset | 'both';
+
+/** How the builder generated ability scores. */
+export type AbilityMethod = 'standard-array' | 'manual' | 'point-buy';
+
+/** Builder-only physical details that do not fit the Background fields. */
+export interface CharacterDetails {
+  lifestyle: string;
+  eyes: string;
+  skin: string;
+  hair: string;
+}
 
 export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 
@@ -355,6 +368,18 @@ export interface Character {
   heroic_inspiration: boolean;
   /** Default ruleset for the compendium browser. Editable by the owner only. */
   ruleset: Ruleset;
+  /** Source the Character Builder used: "PHB 2024", "PHB 2014", or "Custom". Null for non-builder sheets. */
+  ruleset_source: string | null;
+  /** Builder details: lifestyle, eyes, skin, hair. */
+  character_details: CharacterDetails;
+  /** Saved wizard draft while building, or the final draft after completion. */
+  builder_state: BuilderDraft | null;
+  /** Ability score generation method chosen in the builder. */
+  ability_method: AbilityMethod | null;
+  /** Mirror of inventory.coins written by the builder for easy querying. */
+  currency: Coins;
+  /** True after the builder finishes the character. */
+  is_complete: boolean;
   ability_scores: AbilityScores;
   saving_throws: SavingThrows;
   skills: Skills;

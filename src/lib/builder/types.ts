@@ -1,0 +1,108 @@
+/**
+ * Character Builder draft model. A draft lives in the character's `builder_state` JSON
+ * column while the wizard is open, and is mapped to the real sheet in one place
+ * (`buildCharacterFromDraft` in logic.ts).
+ */
+import type { AbilityKey, Coins, InventoryItem, Ruleset } from '../types';
+
+export type BuilderStepId = 'species' | 'background' | 'class' | 'abilities' | 'equipment' | 'next';
+
+export interface BuilderStepDef {
+  id: BuilderStepId;
+  label: string;
+  short: string;
+}
+
+/** Required step order of the wizard. */
+export const BUILDER_STEPS: BuilderStepDef[] = [
+  { id: 'species', label: 'Species', short: '1. SPECIES' },
+  { id: 'background', label: 'Background', short: '2. BACKGROUND' },
+  { id: 'class', label: 'Class', short: '3. CLASS' },
+  { id: 'abilities', label: 'Abilities', short: '4. ABILITIES' },
+  { id: 'equipment', label: 'Equipment', short: '5. EQUIPMENT' },
+  { id: 'next', label: "What's Next", short: "6. WHAT'S NEXT" },
+];
+
+/** Step 2 manual details. Identity/background fields map onto Character.background and extras. */
+export interface DraftDetails {
+  alignment: string;
+  lifestyle: string;
+  faith: string;
+  age: string;
+  gender: string;
+  height: string;
+  weight: string;
+  eyes: string;
+  skin: string;
+  hair: string;
+  personality: string;
+  ideals: string;
+  bonds: string;
+  flaws: string;
+  backstory: string;
+  allies: string;
+  notes: string;
+}
+
+/** Free-text fields for the "Custom Background" option. */
+export interface BuilderBackgroundCustom {
+  name: string;
+  originFeatName: string;
+  originFeatDescription: string;
+  featureName: string;
+  featureDescription: string;
+  tool: string;
+  equipmentText: string;
+}
+
+export type ClassPackChoice = 'A' | 'B' | 'skip';
+/** "none" is set by Clear All in the Equipment step; Step 2 offers equipment or gold. */
+export type BackgroundEquipmentMode = 'equipment' | 'gold' | 'none';
+export type BackgroundAsiMode = '+2/+1' | '+1/+1/+1';
+
+export interface BuilderEquipmentState {
+  /** (A) class gear, (B) starting gold, "skip", or null while nothing is chosen. */
+  classPack: ClassPackChoice | null;
+  /** 2024 background: take the listed gear or the gold alternative. */
+  backgroundMode: BackgroundEquipmentMode | null;
+  /** Items added by hand in "Add Items". Starting-pack items are derived from the catalog. */
+  items: InventoryItem[];
+  otherPossessions: string;
+  coins: Coins;
+}
+
+export interface BuilderDraft {
+  version: 1;
+  /** Index of the step the player is on (0-5). */
+  step: number;
+  name: string;
+  avatarBase64: string | null;
+  /** Ruleset selected by the Source filter in Step 1. Also sets Character.ruleset. */
+  ruleset: Ruleset;
+  speciesSlug: string | null;
+  backgroundSlug: string | null;
+  classSlug: string | null;
+  /**
+   * Manual choices, keyed `${owner}:${traitId}`:
+   * "species:subrace", "species:ancestry", "species:asi", "species:languages",
+   * "background:skills", "class:skill-proficiencies", "class:weapon-mastery", and so on.
+   */
+  choices: Record<string, string[]>;
+  /** PHB 2024 background ability score increases. */
+  backgroundAsiMode: BackgroundAsiMode;
+  backgroundAsiPlus2: AbilityKey | null;
+  backgroundAsiPlus1: AbilityKey[];
+  backgroundCustom: BuilderBackgroundCustom;
+  details: DraftDetails;
+  classLevel: number;
+  abilityMethod: 'standard-array' | 'manual' | 'point-buy';
+  /** Base scores for Manual/Rolled and Point Buy. */
+  abilityBase: Record<AbilityKey, number>;
+  /** Standard Array assignment (each pool value is used once). */
+  abilityArray: Record<AbilityKey, number | null>;
+  /** Optional flat "Other Modifier" per ability. */
+  abilityOther: Record<AbilityKey, number>;
+  /** Optional final "Override Score" per ability. */
+  abilityOverride: Record<AbilityKey, number | null>;
+  equipment: BuilderEquipmentState;
+}

@@ -392,6 +392,12 @@ export function blankCharacter(): Character {
     proficiency_bonus: 2,
     heroic_inspiration: false,
     ruleset: '2024',
+    ruleset_source: null,
+    character_details: { lifestyle: '', eyes: '', skin: '', hair: '' },
+    builder_state: null,
+    ability_method: null,
+    currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
+    is_complete: false,
     ability_scores: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
     saving_throws: defaultSavingThrows(),
     skills: defaultSkills(),
@@ -713,6 +719,33 @@ export function normalizeCharacter(input: unknown): Character {
     },
     items: Array.isArray(invRaw.items) ? invRaw.items.map(normalizeInventoryItem).filter((x): x is InventoryItem => !!x) : [],
   };
+
+  // Builder columns (added with the Character Builder Wizard migration).
+  c.ruleset_source =
+    raw.ruleset_source === 'PHB 2024' || raw.ruleset_source === 'PHB 2014' || raw.ruleset_source === 'Custom'
+      ? raw.ruleset_source
+      : null;
+  const detailsRaw = isRecord(raw.character_details) ? raw.character_details : {};
+  c.character_details = {
+    lifestyle: String(detailsRaw.lifestyle ?? ''),
+    eyes: String(detailsRaw.eyes ?? ''),
+    skin: String(detailsRaw.skin ?? ''),
+    hair: String(detailsRaw.hair ?? ''),
+  };
+  c.builder_state = isRecord(raw.builder_state) ? (raw.builder_state as unknown as Character['builder_state']) : null;
+  c.ability_method =
+    raw.ability_method === 'standard-array' || raw.ability_method === 'manual' || raw.ability_method === 'point-buy'
+      ? raw.ability_method
+      : null;
+  const currencyRaw = isRecord(raw.currency) ? raw.currency : c.inventory.coins;
+  c.currency = {
+    cp: Math.max(0, asInt(currencyRaw.cp, 0)),
+    sp: Math.max(0, asInt(currencyRaw.sp, 0)),
+    ep: Math.max(0, asInt(currencyRaw.ep, 0)),
+    gp: Math.max(0, asInt(currencyRaw.gp, 0)),
+    pp: Math.max(0, asInt(currencyRaw.pp, 0)),
+  };
+  c.is_complete = Boolean(raw.is_complete);
 
   c.features = Array.isArray(raw.features) ? raw.features.map(normalizeFeature).filter((x): x is Feature => !!x) : [];
 

@@ -1,0 +1,288 @@
+/**
+ * PHB 2024 (SRD 5.2) species. Species do not add ability scores in 2024;
+ * the Background handles the +2/+1 (or +1/+1/+1) allocation.
+ */
+import { ORIGIN_FEAT_OPTIONS, SKILL_OPTIONS } from '../options';
+import type { SpeciesOption, Trait } from '../types';
+import { DRACONIC_ANCESTRIES, languageTrait } from './helpers';
+
+/** Every 2024 species knows Common plus two languages of its choice. */
+const COMMON_LANGUAGES = (first: string): Trait => ({
+  ...languageTrait(2, `You know ${first}.`),
+});
+
+const GIANT_ANCESTRIES = [
+  { value: "Cloud's Jaunt", label: "Cloud's Jaunt", description: 'As a Bonus Action, teleport up to 30 feet to an unoccupied space you can see.' },
+  { value: "Fire's Burn", label: "Fire's Burn", description: 'When you hit with an attack and deal damage, deal +1d10 Fire damage. Uses equal to your Proficiency Bonus per Long Rest.' },
+  { value: "Frost's Chill", label: "Frost's Chill", description: 'When you hit with an attack and deal damage, deal +1d6 Cold damage and reduce the target\u2019s Speed by 10 feet. Uses equal to your Proficiency Bonus per Long Rest.' },
+  { value: "Hill's Tumble", label: "Hill's Tumble", description: 'When you hit a Large or smaller creature, you can knock it Prone. Uses equal to your Proficiency Bonus per Long Rest.' },
+  { value: "Stone's Endurance", label: "Stone's Endurance", description: 'When you take damage, use your Reaction to reduce it by 1d12 + your CON modifier. Uses equal to your Proficiency Bonus per Long Rest.' },
+  { value: "Storm's Thunder", label: "Storm's Thunder", description: 'When a creature within 60 feet hits you, use your Reaction to deal 1d8 Thunder damage to it. Uses equal to your Proficiency Bonus per Long Rest.' },
+];
+
+const CELESTIAL_REVELATIONS = [
+  { value: 'Heavenly Wings', label: 'Heavenly Wings', description: 'Two spectral wings appear for 1 minute. You have a Fly Speed of 30 feet until the transformation ends.' },
+  { value: 'Inner Radiance', label: 'Inner Radiance', description: 'For 1 minute, you emit Bright Light in a 10-foot radius and Dim Light for 10 more feet, and take +2 AC.' },
+  { value: 'Necrotic Shroud', label: 'Necrotic Shroud', description: 'For 1 minute, creatures within 10 feet have the Frightened condition when you transform; once per turn you deal +1d4 Necrotic damage.' },
+];
+
+export const SPECIES_2024: SpeciesOption[] = [
+  {
+    slug: 'aasimar',
+    name: 'Aasimar',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Aasimar are mortals touched by the Upper Planes, carrying a spark of celestial light and a life\u2019s calling to good.',
+    darkvision: 60,
+    resistances: ['Necrotic', 'Radiant'],
+    traits: [
+      { id: 'celestial-resistance', name: 'Celestial Resistance', description: 'You have Resistance to Necrotic and Radiant damage.' },
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 60 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      { id: 'healing-hands', name: 'Healing Hands', description: 'You have a pool of healing power equal to your character level in d4s. As a Magic action, touch a creature and roll a number of d4s up to your remaining dice; the target regains that many Hit Points. Once you use this trait, you can\u2019t use it again until you finish a Long Rest.' },
+      { id: 'light-bearer', name: 'Light Bearer', description: 'You know the Light cantrip. Charisma is your spellcasting ability for it.' },
+      {
+        id: 'celestial-revelation',
+        name: 'Celestial Revelation',
+        description: 'At 3rd level, as a Bonus Action you can transform for 1 minute, choosing one of the options below. Once you use this trait, you can\u2019t use it again until a Long Rest.',
+        level: 3,
+        choice: { id: 'revelation', label: 'Celestial Revelation', kind: 'single', required: false, options: CELESTIAL_REVELATIONS, help: 'Optional pick for level 3+ characters; you can choose at the time of transformation.' },
+      },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'dragonborn',
+    name: 'Dragonborn',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Dragonborn are proud, dragon-descended people whose shape and breath weapon reflect their draconic ancestry.',
+    darkvision: 60,
+    traits: [
+      {
+        id: 'draconic-ancestry',
+        name: 'Draconic Ancestry',
+        description: 'Your ancestry determines your damage resistance and the shape and damage type of your Breath Weapon.',
+        choice: { id: 'ancestry', label: 'Draconic Ancestry', kind: 'single', required: true, options: DRACONIC_ANCESTRIES },
+      },
+      { id: 'breath-weapon', name: 'Breath Weapon', description: 'When you take the Attack action, replace one attack with an exhalation of 15-ft. cone or 5 by 30 ft. line (your choice). DEX save (DC 8 + CON + Proficiency Bonus); 1d10 damage of your ancestry type on a failure, half on a success (2d10 at 5th, 3d10 at 11th, 4d10 at 17th). Uses equal to your CHA modifier per Long Rest.' },
+      { id: 'damage-resistance', name: 'Damage Resistance', description: 'You have Resistance to the damage type determined by your Draconic Ancestry.' },
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 60 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      { id: 'draconic-flight', name: 'Draconic Flight', description: 'At 5th level, as a Bonus Action, spectral wings appear on your back for 1 hour. You have a Fly Speed equal to your Speed. Once per Long Rest (or by spending a spell slot).', level: 5 },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'dwarf',
+    name: 'Dwarf',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Dwarves are stout, steadfast folk with an affinity for stone, metal, and the deep places of the earth.',
+    darkvision: 120,
+    resistances: ['Poison'],
+    traits: [
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 120 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      { id: 'dwarven-resilience', name: 'Dwarven Resilience', description: 'You have Resistance to Poison damage. You also have Advantage on saving throws you make to avoid or end the Poisoned condition.' },
+      { id: 'dwarven-toughness', name: 'Dwarven Toughness', description: 'Your Hit Point maximum increases by 1, and it increases by 1 again whenever you gain a level.' },
+      { id: 'stonecunning', name: 'Stonecunning', description: 'As a Bonus Action, gain Tremorsense with a range of 60 feet for 10 minutes. You must be on a stone surface or touching stone. Uses equal to your Proficiency Bonus per Long Rest.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'elf',
+    name: 'Elf',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Elves are a magical people of otherworldly grace, with a lineage that shapes their talents.',
+    darkvision: 60,
+    traits: [
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 60 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      {
+        id: 'elven-lineage',
+        name: 'Elven Lineage',
+        description: 'Choose a lineage. It grants you spells you always have prepared, and you can cast each once per Long Rest without a spell slot.',
+        choice: {
+          id: 'lineage',
+          label: 'Elven Lineage',
+          kind: 'single',
+          required: true,
+          options: [
+            { value: 'Drow', label: 'Drow', darkvision: 120, description: 'Darkvision 120 ft. Dancing Lights cantrip. Faerie Fire at level 3, Darkness at level 5.' },
+            { value: 'High Elf', label: 'High Elf', description: 'Prestidigitation cantrip. Detect Magic at level 3, Misty Step at level 5.' },
+            { value: 'Wood Elf', label: 'Wood Elf', speed: 35, description: 'Speed 35 ft. Druidcraft cantrip. Longstrider at level 3, Pass without Trace at level 5.' },
+          ],
+        },
+      },
+      { id: 'fey-ancestry', name: 'Fey Ancestry', description: 'You have Advantage on saving throws you make to avoid or end the Charmed condition.' },
+      {
+        id: 'keen-senses',
+        name: 'Keen Senses',
+        description: 'You have proficiency in one of these skills: Insight, Perception, or Survival.',
+        choice: {
+          id: 'keen-sense',
+          label: 'Keen Senses',
+          kind: 'single',
+          required: true,
+          options: SKILL_OPTIONS.filter((skill) => ['insight', 'perception', 'survival'].includes(skill.value)),
+        },
+      },
+      { id: 'trance', name: 'Trance', description: 'You don\u2019t need to sleep. You can finish a Long Rest in 4 hours of meditation if you spend all of it meditating.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'gnome',
+    name: 'Gnome',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Small',
+    speed: 30,
+    summary: 'Gnomes are small, curious inventors and illusionists whose minds buzz with ideas and magic.',
+    darkvision: 60,
+    traits: [
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 60 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      { id: 'gnomish-cunning', name: 'Gnomish Cunning', description: 'You have Advantage on Intelligence, Wisdom, and Charisma saving throws.' },
+      {
+        id: 'gnomish-lineage',
+        name: 'Gnomish Lineage',
+        description: 'Choose a lineage. You know its cantrips, and you can cast the listed spells once per Long Rest without a spell slot. INT, WIS, or CHA is your spellcasting ability.',
+        choice: {
+          id: 'lineage',
+          label: 'Gnomish Lineage',
+          kind: 'single',
+          required: true,
+          options: [
+            { value: 'Forest Gnome', label: 'Forest Gnome', description: 'Minor Illusion cantrip. Speak with Animals always prepared; cast it once per Long Rest without a slot.' },
+            { value: 'Rock Gnome', label: 'Rock Gnome', description: 'Mending and Prestidigitation cantrips. You can build Tiny clockwork devices (up to three at a time).' },
+          ],
+        },
+      },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'goliath',
+    name: 'Goliath',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 35,
+    summary: 'Goliaths are towering, powerful wanderers who trace their ancestry to the giants of legend.',
+    traits: [
+      {
+        id: 'giant-ancestry',
+        name: 'Giant Ancestry',
+        description: 'Choose one giant benefit. You can use it a number of times equal to your Proficiency Bonus per Long Rest.',
+        choice: { id: 'giant-ancestry', label: 'Giant Ancestry', kind: 'single', required: true, options: GIANT_ANCESTRIES },
+      },
+      { id: 'large-form', name: 'Large Form', description: 'At 5th level, as a Bonus Action, you can become Large for 10 minutes. You have Advantage on STR checks, and your Speed increases by 10 feet. Once per Long Rest.', level: 5 },
+      { id: 'powerful-build', name: 'Powerful Build', description: 'You have Advantage on saving throws to avoid or end the Grappled condition, and you count as one size larger for carrying capacity.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'halfling',
+    name: 'Halfling',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Small',
+    speed: 30,
+    summary: 'Halflings are small, cheerful, and remarkably lucky folk who value home, comfort, and good company.',
+    traits: [
+      { id: 'brave', name: 'Brave', description: 'You have Advantage on saving throws you make to avoid or end the Frightened condition.' },
+      { id: 'halfling-nimbleness', name: 'Halfling Nimbleness', description: 'You can move through the space of any creature that is a size larger than you, but you can\u2019t stop there.' },
+      { id: 'luck', name: 'Luck', description: 'When you roll a 1 on the d20 of a D20 Test, you can reroll the die and must use the new roll.' },
+      { id: 'naturally-stealthy', name: 'Naturally Stealthy', description: 'You can take the Hide action even when you are obscured only by a creature at least one size larger than you.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'human',
+    name: 'Human',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Humans are the most adaptable and ambitious people among the common species, with talents that vary widely.',
+    traits: [
+      { id: 'resourceful', name: 'Resourceful', description: 'You gain Heroic Inspiration whenever you finish a Long Rest.' },
+      {
+        id: 'skillful',
+        name: 'Skillful',
+        description: 'You gain proficiency in one skill of your choice.',
+        choice: { id: 'skill', label: 'Skillful', kind: 'single', required: true, options: SKILL_OPTIONS },
+      },
+      {
+        id: 'versatile',
+        name: 'Versatile',
+        description: 'You gain an Origin feat of your choice.',
+        choice: { id: 'origin-feat', label: 'Versatile (Origin Feat)', kind: 'single', required: true, options: ORIGIN_FEAT_OPTIONS },
+      },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'orc',
+    name: 'Orc',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Orcs are strong, relentless people driven by a burning will to survive and thrive.',
+    darkvision: 120,
+    traits: [
+      { id: 'adrenaline-rush', name: 'Adrenaline Rush', description: 'As a Bonus Action, take the Dash action and gain Temporary Hit Points equal to your Proficiency Bonus. Uses equal to your Proficiency Bonus per Long Rest.' },
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 120 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      { id: 'relentless-endurance', name: 'Relentless Endurance', description: 'When you are reduced to 0 Hit Points but not killed outright, you can drop to 1 Hit Point instead. Once per Long Rest.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+  {
+    slug: 'tiefling',
+    name: 'Tiefling',
+    ruleset: '2024',
+    source: 'PHB 2024',
+    creatureType: 'Humanoid',
+    size: 'Medium',
+    speed: 30,
+    summary: 'Tieflings bear the mark of an infernal pact older than memory, and choose the legacy of their fiendish bloodline.',
+    darkvision: 60,
+    traits: [
+      { id: 'darkvision', name: 'Darkvision', description: 'You can see in dim light within 60 feet of you as if it were bright light, and in darkness as if it were dim light.' },
+      {
+        id: 'fiendish-legacy',
+        name: 'Fiendish Legacy',
+        description: 'Choose a legacy. It grants Resistance, a cantrip, and spells you can cast once per Long Rest without a spell slot. INT, WIS, or CHA is your spellcasting ability.',
+        choice: {
+          id: 'legacy',
+          label: 'Fiendish Legacy',
+          kind: 'single',
+          required: true,
+          options: [
+            { value: 'Abyssal', label: 'Abyssal', resistance: 'Poison', description: 'Resistance to Poison. Poison Spray cantrip. Ray of Sickness at level 3, Hold Person at level 5.' },
+            { value: 'Chthonic', label: 'Chthonic', resistance: 'Necrotic', description: 'Resistance to Necrotic. Chill Touch cantrip. False Life at level 3, Ray of Enfeeblement at level 5.' },
+            { value: 'Infernal', label: 'Infernal', resistance: 'Fire', description: 'Resistance to Fire. Fire Bolt cantrip. Hellish Rebuke at level 3, Darkness at level 5.' },
+          ],
+        },
+      },
+      { id: 'otherworldly-presence', name: 'Otherworldly Presence', description: 'You know the Thaumaturgy cantrip. The spellcasting ability is the same one you chose for Fiendish Legacy.' },
+      COMMON_LANGUAGES('Common'),
+    ],
+  },
+];

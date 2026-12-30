@@ -56,6 +56,19 @@ test('characters store a bounded avatar_base64 data URL column with a migration 
   assert.match(sql, /avatar_base64 like 'data:image\/%'/i);
 });
 
+test('builder columns migrate additively with bounded checks and owner-only access', () => {
+  for (const column of ['ruleset_source text', 'character_details jsonb not null', 'builder_state jsonb', 'ability_method text', 'currency jsonb not null', 'is_complete boolean not null default false']) {
+    assert.ok(sql.includes(`add column if not exists ${column}`), `migration adds ${column}`);
+  }
+  assert.match(sql, /characters_ruleset_source_check check \(\s*ruleset_source is null or ruleset_source in \('PHB 2024', 'PHB 2014', 'Custom'\)/i);
+  assert.match(sql, /characters_ability_method_check check \(\s*ability_method is null or ability_method in \('standard-array', 'manual', 'point-buy'\)/i);
+  assert.match(sql, /characters_builder_state_size_check check \(\s*builder_state is null or pg_column_size\(builder_state\) <= 200000/i);
+  assert.match(sql, /characters_currency_check check \(jsonb_typeof\(currency\) = 'object'\)/i);
+  // No new policies are added for the builder columns: the single owner policy still governs the table.
+  assert.equal((sql.match(/create policy/gi) ?? []).length, 5);
+  assert.doesNotMatch(sql, /create policy[^;]*(builder_state|character_details|ability_method|is_complete|\bcurrency\b)/i);
+});
+
 test('anonymous visitors have no direct table privileges', () => {
   assert.match(sql, /revoke all on table public\.characters from public;/i);
   assert.match(sql, /revoke all on table public\.characters from anon;/i);

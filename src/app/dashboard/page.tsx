@@ -81,7 +81,7 @@ export default function DashboardPage() {
     setError('');
     try {
       const saved = await createCharacter({});
-      router.push(`/characters/${saved.id}`);
+      router.push(`/characters/${saved.id}/builder`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the character.');
       setBusy(null);
@@ -237,6 +237,9 @@ export default function DashboardPage() {
                               HP {character.current_hp}/{character.max_hp}
                             </span>
                             <span className="chip border-stone-200 bg-stone-50 text-ink/65">LVL {character.level}</span>
+                            {character.builder_state && !character.is_complete ? (
+                              <span className="chip border-sky-300 bg-sky-50 text-sky-700">Draft</span>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -268,8 +271,16 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="flex items-center gap-2 border-t border-crimson/10 bg-[#fdf8f0] px-4 py-3 sm:px-5">
-                      <Link href={`/characters/${character.id}`} className="btn btn-crimson min-h-10 flex-1">
-                        Open <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Link
+                        href={
+                          character.builder_state && !character.is_complete
+                            ? `/characters/${character.id}/builder`
+                            : `/characters/${character.id}`
+                        }
+                        className="btn btn-crimson min-h-10 flex-1"
+                      >
+                        {character.builder_state && !character.is_complete ? 'Continue Builder' : 'Open'}{' '}
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
                       <button type="button" onClick={() => setShareTarget(character)} className="btn btn-outline min-h-10">
                         <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
