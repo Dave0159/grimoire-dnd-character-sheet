@@ -6,6 +6,8 @@ import {
   DICE_TYPES,
   cryptoRandomInt,
   formatD100Pair,
+  diceHistoryKey,
+  DICE_HISTORY_KEY,
   pushDiceHistory,
   rollD100,
   rollDice,
@@ -130,4 +132,11 @@ test('PDF export title uses the character name and stays file-safe', () => {
   assert.equal(characterPdfTitle('A/B:C*D'), 'ABCD-Character-Sheet');
   assert.equal(characterPdfTitle('???'), 'Character-Character-Sheet');
   assert.equal(characterPdfTitle(''), 'Character-Character-Sheet');
+});
+
+test('dice history key is separate for each character scope', () => {
+  assert.equal(diceHistoryKey(), DICE_HISTORY_KEY);
+  assert.equal(diceHistoryKey('  '), DICE_HISTORY_KEY);
+  assert.equal(diceHistoryKey('char-a'), `${DICE_HISTORY_KEY}:char-a`);
+  assert.notEqual(diceHistoryKey('char-a'), diceHistoryKey('char-b'));
 });

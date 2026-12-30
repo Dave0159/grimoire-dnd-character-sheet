@@ -11,6 +11,7 @@ import {
   uid,
 } from './dnd';
 import { libraryId, normalizeLibraryEntry, normalizeLibraryList } from './spell-library';
+import { safeNextPath } from './redirect';
 import type { Character, HpUpdate, SpellLibraryEntry } from './types';
 
 export interface AppUser {
@@ -28,6 +29,7 @@ const DEMO_USER_KEY = 'grimoire.demo.user.v1';
 const DEMO_CHARS_KEY = 'grimoire.demo.characters.v1';
 const DEMO_SPELLS_KEY = 'grimoire.demo.spells.v1';
 const DEMO_OWNER_ID = 'demo-owner';
+const DEMO_USER_LABEL = 'Local demo';
 
 export function isDemoMode(): boolean {
   return !isSupabaseConfigured();
@@ -185,15 +187,23 @@ export async function updatePassword(password: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-export async function signInWithGoogle(): Promise<void> {
+/** Demo mode only: start a local browser session. No demo email or password exists. */
+export function enterDemo(): AppUser {
+  if (!isDemoMode()) throw new Error('Demo mode is off. Sign in with your account.');
+  return demoSetUser(DEMO_USER_LABEL);
+}
+
+export async function signInWithGoogle(next?: string): Promise<void> {
   if (isDemoMode()) {
-    demoSetUser('demo@local.test');
+    demoSetUser(DEMO_USER_LABEL);
     return;
   }
+  const redirect = new URL(`${siteUrl()}/auth/callback`);
+  redirect.searchParams.set('next', safeNextPath(next, siteUrl()));
   const supabase = getSupabaseBrowser()!;
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: `${siteUrl()}/auth/callback` },
+    options: { redirectTo: redirect.toString() },
   });
   if (error) throw new Error(error.message);
 }

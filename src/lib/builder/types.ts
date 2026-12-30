@@ -7,6 +7,9 @@ import type { AbilityKey, Coins, InventoryItem, Ruleset } from '../types';
 
 export type BuilderStepId = 'species' | 'background' | 'class' | 'abilities' | 'equipment' | 'next';
 
+/** Owner of a manual choice. "class2" is the optional second (multiclass) class. */
+export type ChoiceOwner = 'species' | 'background' | 'class' | 'class2';
+
 export interface BuilderStepDef {
   id: BuilderStepId;
   label: string;
@@ -82,6 +85,9 @@ export interface BuilderDraft {
   speciesSlug: string | null;
   backgroundSlug: string | null;
   classSlug: string | null;
+  /** Optional second class for multiclassing. Total character level is classLevel + classLevel2 (max 20). */
+  classSlug2: string | null;
+  classLevel2: number;
   /**
    * Manual choices, keyed `${owner}:${traitId}`:
    * "species:subrace", "species:ancestry", "species:asi", "species:languages",

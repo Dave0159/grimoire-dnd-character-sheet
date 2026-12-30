@@ -42,7 +42,8 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'limited', label: 'Limited Use' },
 ];
 
-const CATEGORY_ORDER: ActionCategory[] = ['attack', 'action', 'bonus', 'reaction', 'other', 'limited'];
+// Attacks are shown in the weapon table above the groups, so the "All" view lists only the other groups.
+const CATEGORY_ORDER: ActionCategory[] = ['action', 'bonus', 'reaction', 'other', 'limited'];
 const CATEGORY_HEADINGS: Record<ActionCategory, string> = {
   attack: 'Attacks',
   action: 'Actions',
@@ -139,12 +140,13 @@ function spellEntry(character: Character, spell: Spell, category: ActionCategory
 
 function featureCategory(feature: Feature): ActionCategory | null {
   const tags = feature.tags.map((tag) => tag.toLowerCase());
-  if (tags.includes('bonus action')) return 'bonus';
-  if (tags.includes('reaction')) return 'reaction';
+  const text = feature.description.toLowerCase();
+  if (tags.includes('bonus action') || /\bbonus action\b/.test(text)) return 'bonus';
+  if (tags.includes('reaction') || /\breaction\b/.test(text)) return 'reaction';
   if (tags.includes('action')) return 'action';
   if (tags.includes('attack')) return 'attack';
-  if (tags.includes('imported')) return 'other';
-  return null;
+  // Every other feature is listed under Other, like the play reference in the books.
+  return 'other';
 }
 
 function featureEntry(feature: Feature, category: ActionCategory): ActionEntry {
@@ -166,8 +168,29 @@ function featureEntry(feature: Feature, category: ActionCategory): ActionEntry {
   };
 }
 
-export function ActionsTab({ character, readOnly, reminders, onOpen, onManage }: TabProps) {
+export function ActionsTab({ character, readOnly, reminders, onOpen, onManage, onChange }: TabProps) {
   const [filter, setFilter] = useState<Filter>('all');
+
+  /** Set how many uses are left for a limited-use action or feature. */
+  function setUsesUsed(entry: ActionEntry, used: number) {
+    if (!entry.uses || readOnly) return;
+    const nextUsed = Math.min(entry.uses.max, Math.max(0, used));
+    if (entry.kind === 'feature') {
+      void onChange((previous) => ({
+        ...previous,
+        features: previous.features.map((feature) =>
+          feature.id === entry.id && feature.uses ? { ...feature, uses: { ...feature.uses, used: nextUsed } } : feature,
+        ),
+      }));
+    } else if (entry.kind === 'action') {
+      void onChange((previous) => ({
+        ...previous,
+        actions: previous.actions.map((action) =>
+          action.id === entry.id && action.uses ? { ...action, uses: { ...action.uses, used: nextUsed } } : action,
+        ),
+      }));
+    }
+  }
   const attackBadge = combineBadges(null, remindersFor(reminders, 'attack'));
   const attacksPerAction = character.features.some((feature) => /extra attack/i.test(feature.name)) ? 2 : 1;
 
@@ -411,9 +434,41 @@ export function ActionsTab({ character, readOnly, reminders, onOpen, onManage }:
                         ) : null}
 
                         {entry.uses ? (
-                          <p className="mt-2 text-[10px] font-bold text-crimson-dark">
-                            {remaining} / {entry.uses.max} uses · Regains on {entry.uses.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
-                          </p>
+                          <div
+                            className="mt-2 flex flex-wrap items-center gap-2"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <div
+                              className="flex items-center gap-1"
+                              role="group"
+                              aria-label={`${entry.name} uses left`}
+                            >
+                              {Array.from({ length: entry.uses.max }, (_, index) => {
+                                const available = index < remaining;
+                                return (
+                                  <button
+                                    key={index}
+                                    type="button"
+                                    disabled={readOnly}
+                                    aria-label={`${available ? 'Use' : 'Restore'} charge ${index + 1} of ${entry.uses!.max}`}
+                                    aria-pressed={available}
+                                    title={available ? 'Spend this use' : 'Mark this use as available'}
+                                    onClick={() =>
+                                      setUsesUsed(entry, available ? entry.uses!.max - index : entry.uses!.max - (index + 1))
+                                    }
+                                    className={`h-4 w-4 rounded-sm border transition-colors disabled:cursor-default ${
+                                      available
+                                        ? 'border-crimson bg-crimson hover:bg-crimson-dark'
+                                        : 'border-stone-400 bg-white hover:border-crimson/60'
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
+                            <span className="text-[10px] font-bold text-crimson-dark">
+                              {remaining} / {entry.uses.max} · {entry.uses.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
+                            </span>
+                          </div>
                         ) : null}
                       </article>
                     </li>

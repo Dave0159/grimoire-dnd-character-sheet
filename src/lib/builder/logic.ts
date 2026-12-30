@@ -49,6 +49,7 @@ import type {
   SaveEntry,
   SavingThrows,
   Skills,
+  Uses,
 } from '../types';
 import {
   BUILDER_STEPS,
@@ -56,6 +57,7 @@ import {
   type BuilderDraft,
   type BuilderEquipmentState,
   type BuilderStepId,
+  type ChoiceOwner,
   type DraftDetails,
 } from './types';
 
@@ -99,6 +101,7 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     speciesSlug: null,
     backgroundSlug: null,
     classSlug: null,
+    classSlug2: null,
     choices: {},
     backgroundAsiMode: '+2/+1',
     backgroundAsiPlus2: null,
@@ -114,6 +117,7 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     },
     details: { ...DEFAULT_DETAILS },
     classLevel: 1,
+    classLevel2: 0,
     abilityMethod: 'standard-array',
     abilityBase: { ...DEFAULT_BASE_SCORES },
     abilityArray: { ...DEFAULT_STANDARD_ARRAY },
@@ -200,6 +204,7 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   draft.speciesSlug = text(input.speciesSlug) || null;
   draft.backgroundSlug = text(input.backgroundSlug) || null;
   draft.classSlug = text(input.classSlug) || null;
+  draft.classSlug2 = text(input.classSlug2) || null;
   draft.choices = {};
   if (isRecord(input.choices)) {
     for (const [key, value] of Object.entries(input.choices)) draft.choices[key] = stringList(value);
@@ -221,7 +226,9 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   draft.details = Object.fromEntries(
     (Object.keys(DEFAULT_DETAILS) as (keyof DraftDetails)[]).map((key) => [key, text(details[key])]),
   ) as unknown as DraftDetails;
-  draft.classLevel = clamp(intOr(input.classLevel, 1), 1, 20);
+  // Two classes at most; the class levels add up to the character level (max 20).
+  draft.classLevel = clamp(intOr(input.classLevel, 1), 1, draft.classSlug2 ? 19 : 20);
+  draft.classLevel2 = draft.classSlug2 ? clamp(intOr(input.classLevel2, 1), 1, 20 - draft.classLevel) : 0;
   draft.abilityMethod =
     input.abilityMethod === 'manual' || input.abilityMethod === 'point-buy' ? input.abilityMethod : 'standard-array';
 
@@ -258,6 +265,24 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   return draft;
 }
 
+/** Catalog slug guess from a sheet label, e.g. "Hill Dwarf" -> "hill-dwarf". */
+function slugFromLabel(label: string): string {
+  return label
+    .replace(/\([^)]*\)/g, ' ')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** Total character level: both class levels add up and never pass 20. */
+export function classTotalLevel(draft: Pick<BuilderDraft, 'classLevel' | 'classLevel2' | 'classSlug2'>): number {
+  const first = clamp(intOr(draft.classLevel, 1), 1, 20);
+  const second = draft.classSlug2 ? Math.max(0, intOr(draft.classLevel2, 0)) : 0;
+  return clamp(first + second, 1, 20);
+}
+
 /** Start (or resume) a draft from a saved sheet. Stored builder_state wins when present. */
 export function draftFromCharacter(character: Character): BuilderDraft {
   if (character.builder_state) {
@@ -269,6 +294,27 @@ export function draftFromCharacter(character: Character): BuilderDraft {
   const draft = blankDraft(character.ruleset === '2014' ? '2014' : '2024');
   draft.name = character.name === 'Unnamed Adventurer' ? '' : character.name;
   draft.avatarBase64 = character.avatar_base64;
+  // Characters that were not made in the builder (imports, samples) still open in the builder:
+  // guess the slugs from the sheet labels. Unknown slugs fall back to the picker.
+  if (character.species.trim()) draft.speciesSlug = slugFromLabel(character.species) || null;
+  const classParts = character.class_line
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const match = part.match(/^(.+?)\s+(\d+)$/);
+      return match ? { slug: slugFromLabel(match[1]), level: clamp(intOr(match[2], 1), 1, 20) } : null;
+    })
+    .filter((entry): entry is { slug: string; level: number } => !!entry && !!entry.slug);
+  if (classParts[0]) {
+    draft.classSlug = classParts[0].slug;
+    draft.classLevel = classParts[0].level;
+  }
+  if (classParts[1]) {
+    draft.classSlug2 = classParts[1].slug;
+    draft.classLevel = clamp(draft.classLevel, 1, 19);
+    draft.classLevel2 = clamp(classParts[1].level, 1, 20 - draft.classLevel);
+  }
   return draft;
 }
 
@@ -276,11 +322,11 @@ export function draftFromCharacter(character: Character): BuilderDraft {
 /* Choices                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export function choiceKey(owner: 'species' | 'background' | 'class', traitId: string): string {
+export function choiceKey(owner: ChoiceOwner, traitId: string): string {
   return `${owner}:${traitId}`;
 }
 
-export function selectedValues(draft: Pick<BuilderDraft, 'choices'>, owner: 'species' | 'background' | 'class', traitId: string): string[] {
+export function selectedValues(draft: Pick<BuilderDraft, 'choices'>, owner: ChoiceOwner, traitId: string): string[] {
   return draft.choices[choiceKey(owner, traitId)] ?? [];
 }
 
@@ -325,7 +371,7 @@ export interface MissingChoice {
 
 /** Required manual choices that are still incomplete for a trait list. */
 export function missingTraitChoices(
-  owner: 'species' | 'background' | 'class',
+  owner: ChoiceOwner,
   traits: Trait[],
   choices: BuilderDraft['choices'],
   maxLevel = 20,
@@ -602,20 +648,25 @@ export interface BuilderCatalog {
   species: SpeciesOption | null;
   background: BackgroundOption | null;
   klass: ClassOption | null;
+  /** Optional second (multiclass) class. */
+  klass2?: ClassOption | null;
   equipment: ClassEquipment | null;
 }
 
-export const EMPTY_CATALOG: BuilderCatalog = { species: null, background: null, klass: null, equipment: null };
+export const EMPTY_CATALOG: BuilderCatalog = { species: null, background: null, klass: null, klass2: null, equipment: null };
 
 /** Load the catalog entries referenced by the draft through the catalog service. */
-export async function loadDraftCatalog(draft: Pick<BuilderDraft, 'ruleset' | 'speciesSlug' | 'backgroundSlug' | 'classSlug'>): Promise<BuilderCatalog> {
-  const [species, background, klass] = await Promise.all([
+export async function loadDraftCatalog(
+  draft: Pick<BuilderDraft, 'ruleset' | 'speciesSlug' | 'backgroundSlug' | 'classSlug'> & Partial<Pick<BuilderDraft, 'classSlug2'>>,
+): Promise<BuilderCatalog> {
+  const [species, background, klass, klass2] = await Promise.all([
     draft.speciesSlug ? getSpeciesBySlug(draft.speciesSlug, draft.ruleset) : Promise.resolve(null),
     draft.backgroundSlug ? getBackgroundBySlug(draft.backgroundSlug, draft.ruleset) : Promise.resolve(null),
     draft.classSlug ? getClassBySlug(draft.classSlug, draft.ruleset) : Promise.resolve(null),
+    draft.classSlug2 ? getClassBySlug(draft.classSlug2, draft.ruleset) : Promise.resolve(null),
   ]);
   const equipment = klass ? await getEquipmentByClass(klass.slug, draft.ruleset) : null;
-  return { species, background, klass, equipment };
+  return { species, background, klass, klass2, equipment };
 }
 
 /** Class features available at or below the chosen level. */
@@ -663,11 +714,23 @@ export function draftIssues(draft: BuilderDraft, catalog: BuilderCatalog): Build
     }
   }
 
-  // 3. Class
+  // 3. Class (first class, plus the optional second class for multiclassing)
   if (!draft.classSlug || !klass) issues.class.push('Choose a class.');
   else {
     for (const missing of missingTraitChoices('class', klass.features, draft.choices, draft.classLevel)) {
       issues.class.push(`${missing.traitName}: pick ${missing.need - missing.selected} more (${missing.label}).`);
+    }
+    if (draft.classSlug2) {
+      const klass2 = catalog.klass2;
+      if (!klass2) issues.class.push('Second class not found. Choose it again.');
+      else {
+        for (const missing of missingTraitChoices('class2', klass2.features, draft.choices, draft.classLevel2)) {
+          issues.class.push(`${klass2.name} — ${missing.traitName}: pick ${missing.need - missing.selected} more (${missing.label}).`);
+        }
+      }
+      if (draft.classLevel + draft.classLevel2 > 20) {
+        issues.class.push('Total character level cannot be more than 20 (first class + second class).');
+      }
     }
   }
 
@@ -792,7 +855,7 @@ function skillIdFrom(value: string): SkillKey | null {
   return byName?.id ?? null;
 }
 
-function selectedOptions(draft: BuilderDraft, owner: 'species' | 'background' | 'class', traits: Trait[], traitId?: string): ChoiceOption[] {
+function selectedOptions(draft: BuilderDraft, owner: ChoiceOwner, traits: Trait[], traitId?: string): ChoiceOption[] {
   const picked: ChoiceOption[] = [];
   for (const trait of traits) {
     if (!trait.choice) continue;
@@ -806,9 +869,23 @@ function selectedOptions(draft: BuilderDraft, owner: 'species' | 'background' | 
   return picked;
 }
 
+/** Limited-use tracker guessed from feature text, e.g. "2 uses per Long Rest". */
+export function usesFromText(description: string): Uses | null {
+  const clean = (description ?? '').replace(/\s+/g, ' ');
+  if (!clean) return null;
+  const multi = clean.match(/(\d+)\s+(?:uses?|times?)\b[^.]{0,60}?\bper\s+(short|long)\s+rest/i)
+    ?? clean.match(/can use (?:this feature|it) (\d+) times? per (short|long) rest/i);
+  if (multi) {
+    return { max: clamp(parseInt(multi[1], 10), 1, 20), used: 0, recharge: multi[2].toLowerCase() === 'short' ? 'short' : 'long' };
+  }
+  const once = clean.match(/once per (short|long) rest/i);
+  if (once) return { max: 1, used: 0, recharge: once[1].toLowerCase() === 'short' ? 'short' : 'long' };
+  return null;
+}
+
 function featureFromTrait(
   trait: Trait,
-  owner: 'species' | 'background' | 'class',
+  owner: ChoiceOwner,
   draft: BuilderDraft,
   category: Feature['category'],
   source: string,
@@ -820,12 +897,12 @@ function featureFromTrait(
     category,
     source,
     description: chosen ? `${trait.description}\n\n${chosen}` : trait.description,
-    uses: null,
+    uses: usesFromText(trait.description),
     tags: trait.choice ? ['Choice'] : [],
   };
 }
 
-function collectSelectedSkills(draft: BuilderDraft, owner: 'species' | 'background' | 'class', traits: Trait[]): Set<SkillKey> {
+function collectSelectedSkills(draft: BuilderDraft, owner: ChoiceOwner, traits: Trait[]): Set<SkillKey> {
   const result = new Set<SkillKey>();
   for (const trait of traits) {
     if (!trait.choice) continue;
@@ -911,8 +988,15 @@ function joinParts(values: (string | undefined | null)[], separator = ', '): str
  * The base character keeps its id, share token/settings, owner, created_at, and portrait_url.
  */
 export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, catalog: BuilderCatalog, now: Date = new Date()): Character {
-  const { species, background, klass } = catalog;
-  const level = clamp(draft.classLevel, 1, 20);
+  const { species, background, klass, klass2 } = catalog;
+  // Multiclass: two classes at most. Their levels add up to the character level (max 20).
+  const hasSecond = !!(draft.classSlug2 && klass2 && klass2.slug !== klass?.slug);
+  const firstLevel = clamp(draft.classLevel, 1, hasSecond ? 19 : 20);
+  const secondLevel = hasSecond ? clamp(draft.classLevel2, 1, 20 - firstLevel) : 0;
+  const level = clamp(firstLevel + secondLevel, 1, 20);
+  const classes: { klass: ClassOption; owner: ChoiceOwner; level: number }[] = [];
+  if (klass) classes.push({ klass, owner: 'class', level: firstLevel });
+  if (hasSecond && klass2) classes.push({ klass: klass2, owner: 'class2', level: secondLevel });
   const nowIso = now.toISOString();
   const abilities = abilityBreakdown(draft, species, background);
   const abilityScores = ABILITY_KEYS.reduce(
@@ -926,7 +1010,7 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
 
   // --- Choices and derived traits -----------------------------------------
   const speciesChoices = species ? selectedOptions(draft, 'species', species.traits) : [];
-  const classChoices = klass ? selectedOptions(draft, 'class', klass.features) : [];
+  const classChoices = classes.flatMap((entry) => selectedOptions(draft, entry.owner, entry.klass.features));
   const backgroundChoiceOptions = background ? selectedOptions(draft, 'background', backgroundTraits(background)) : [];
   const allPicked = [...speciesChoices, ...classChoices, ...backgroundChoiceOptions];
 
@@ -935,7 +1019,9 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   const expertise = new Set<SkillKey>();
   const addSkills = (set: Set<SkillKey>) => set.forEach((id) => proficient.add(id));
   if (species) addSkills(collectSelectedSkills(draft, 'species', species.traits));
-  if (klass) addSkills(collectSelectedSkills(draft, 'class', availableClassFeatures(klass, level)));
+  for (const entry of classes) {
+    addSkills(collectSelectedSkills(draft, entry.owner, availableClassFeatures(entry.klass, entry.level)));
+  }
   if (background) {
     addSkills(collectSelectedSkills(draft, 'background', backgroundTraits(background)));
     for (const name of background.skills ?? []) {
@@ -947,10 +1033,10 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
     if (option.skill) proficient.add(option.skill);
   }
   // Class features named "Expertise" upgrade already-proficient skills (class skill picks) to expertise.
-  if (klass) {
-    for (const trait of availableClassFeatures(klass, level)) {
+  for (const entry of classes) {
+    for (const trait of availableClassFeatures(entry.klass, entry.level)) {
       if (trait.id !== 'expertise') continue;
-      const values = selectedValues(draft, 'class', trait.id);
+      const values = selectedValues(draft, entry.owner, trait.id);
       const ids = values.map(skillIdFrom).filter((id): id is SkillKey => !!id);
       const targets = ids.length > 0 ? ids : [...proficient];
       for (const id of targets.slice(0, 2)) {
@@ -960,16 +1046,21 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   }
 
   // --- Proficiencies, languages, senses, defenses --------------------------
-  const armor = new Set(klass?.armorTraining ?? []);
-  const weapons = new Set(klass?.weaponTraining ?? []);
-  const tools: string[] = [...(klass?.toolTraining ?? [])];
-  if (selectedValues(draft, 'class', 'divine-order').includes('Protector')) {
-    armor.add('Heavy Armor');
-    weapons.add('Martial Weapons');
-  }
-  if (selectedValues(draft, 'class', 'primal-order').includes('Warden')) {
-    armor.add('Medium Armor');
-    weapons.add('Martial Weapons');
+  const armor = new Set<string>();
+  const weapons = new Set<string>();
+  const tools: string[] = [];
+  for (const entry of classes) {
+    entry.klass.armorTraining.forEach((value) => armor.add(value));
+    entry.klass.weaponTraining.forEach((value) => weapons.add(value));
+    tools.push(...entry.klass.toolTraining);
+    if (selectedValues(draft, entry.owner, 'divine-order').includes('Protector')) {
+      armor.add('Heavy Armor');
+      weapons.add('Martial Weapons');
+    }
+    if (selectedValues(draft, entry.owner, 'primal-order').includes('Warden')) {
+      armor.add('Medium Armor');
+      weapons.add('Martial Weapons');
+    }
   }
   if (species) {
     // 2014 species tool picks (Dwarf Tool Proficiency) are plain tool names.
@@ -1029,10 +1120,16 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   }
 
   // Hit points: max Hit Die at level 1, average (die/2 + 1) per level after, + CON each level.
+  // With a second class, levels in that class always use the average roll.
   const hitDie = klass?.hitDie ?? 8;
   const conMod = abilities.con.modifier;
   let maxHp = Math.max(1, hitDie + conMod);
-  for (let lvl = 2; lvl <= level; lvl += 1) maxHp += Math.max(1, Math.floor(hitDie / 2) + 1 + conMod);
+  for (let lvl = 2; lvl <= firstLevel; lvl += 1) maxHp += Math.max(1, Math.floor(hitDie / 2) + 1 + conMod);
+  if (hasSecond && klass2) {
+    for (let lvl = 1; lvl <= secondLevel; lvl += 1) {
+      maxHp += Math.max(1, Math.floor(klass2.hitDie / 2) + 1 + conMod);
+    }
+  }
   // Dwarven Toughness (2024 Dwarf, 2014 Hill Dwarf): +1 HP per level.
   const hillDwarf = draft.ruleset === '2014' && selectedValues(draft, 'species', 'subrace').includes('Hill Dwarf');
   if ((species?.slug === 'dwarf' && draft.ruleset === '2024') || hillDwarf) maxHp += level;
@@ -1107,14 +1204,17 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
       });
     }
   }
-  if (klass) {
-    for (const trait of availableClassFeatures(klass, level)) {
-      features.push(featureFromTrait(trait, 'class', draft, 'class', `${klass.name} · Level ${trait.level ?? 1}`));
+  for (const entry of classes) {
+    for (const trait of availableClassFeatures(entry.klass, entry.level)) {
+      features.push(
+        featureFromTrait(trait, entry.owner, draft, 'class', `${entry.klass.name} · Level ${trait.level ?? 1}`),
+      );
     }
   }
 
   // --- Actions -------------------------------------------------------------
-  const actions = buildActions(items, abilityScores, profBonus, draft.ruleset, klass?.name ?? 'Starting equipment');
+  const classLabel = joinParts(classes.map((entry) => entry.klass.name), ' / ');
+  const actions = buildActions(items, abilityScores, profBonus, draft.ruleset, classLabel || 'Starting equipment');
 
   // --- Background / details ------------------------------------------------
   const backgroundName = background
@@ -1140,7 +1240,9 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
     subtitle: '',
     gender: draft.details.gender.trim(),
     species: species?.name ?? '',
-    class_line: klass ? `${klass.name} ${level}` : '',
+    class_line: classes.length
+      ? classes.map((entry) => `${entry.klass.name} ${entry.level}`).join(' / ')
+      : '',
     avatar_base64: draft.avatarBase64,
     level,
     xp: XP_THRESHOLDS[level - 1] ?? 0,
@@ -1179,8 +1281,8 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
     actions,
     spells: {
       ...base.spells,
-      ability: klass?.spellcasting?.ability ?? 'cha',
-      className: klass?.name ?? '',
+      ability: klass?.spellcasting?.ability ?? klass2?.spellcasting?.ability ?? 'cha',
+      className: classLabel,
       items: [],
     },
     inventory: { coins, items },

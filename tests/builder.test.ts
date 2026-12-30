@@ -23,17 +23,20 @@ import {
   blankDraft,
   buildCharacterFromDraft,
   choiceIsComplete,
+  classTotalLevel,
   draftFromCharacter,
   draftInventoryItems,
   draftIssues,
   firstIncompleteStep,
   isDraftComplete,
+  loadDraftCatalog,
   normalizeDraft,
   pointBuyCost,
   pointBuyRemaining,
   recommendedEquipmentCoins,
   roll4d6DropLowest,
   speciesAbilityBonuses,
+  usesFromText,
 } from '../src/lib/builder/logic';
 import { blankCharacter, normalizeCharacter } from '../src/lib/dnd';
 import type { BuilderDraft } from '../src/lib/builder/types';
@@ -788,3 +791,71 @@ test('equipment helpers derive pack items and coins from the current choice', as
   assert.equal(draftInventoryItems(draft, acolyte, null, barbarian).length, 0);
 });
 
+
+test('multiclass: a second class adds levels, HP, and features; the total stays at 20', async () => {
+  const draft = completeDwarfFighter2024();
+  draft.classLevel = 1;
+  draft.classSlug2 = 'cleric';
+  draft.classLevel2 = 2;
+  draft.choices['class2:skill-proficiencies'] = ['medicine', 'religion'];
+  draft.choices['class2:divine-order'] = ['Protector'];
+
+  const catalog = await loadDraftCatalog(draft);
+  assert.equal(catalog.klass?.slug, 'fighter');
+  assert.equal(catalog.klass2?.slug, 'cleric');
+  assert.equal(classTotalLevel(draft), 3);
+
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.class, [], 'both classes are complete');
+  assert.equal(isDraftComplete(issues), true);
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(character.class_line, 'Fighter 1 / Cleric 2');
+  assert.equal(character.level, 3);
+  assert.equal(character.subtitle, 'Dwarf Fighter 1 / Cleric 2');
+  assert.equal(character.proficiency_bonus, 2);
+  // HP: d10 + CON 2 = 12 at level 1, two Cleric levels at 5 + CON 2 each, Dwarven Toughness +1 per level (3).
+  assert.equal(character.max_hp, 12 + 7 + 7 + 3);
+  assert.equal(character.current_hp, character.max_hp);
+  const names = character.features.map((feature) => feature.name);
+  assert.ok(names.includes('Second Wind'));
+  assert.ok(names.includes('Channel Divinity'));
+  assert.equal(names.includes('Action Surge'), false, 'Fighter level 2 is not unlocked by Cleric levels');
+  assert.equal(character.spells.className, 'Fighter / Cleric');
+  // Saving throws stay with the first class (Fighter: STR, CON).
+  assert.equal(character.saving_throws.str.proficient, true);
+  assert.equal(character.saving_throws.wis.proficient, false);
+  // Uses tracker guessed from the feature text.
+  const channel = character.features.find((feature) => feature.name === 'Channel Divinity')!;
+  assert.deepEqual(channel.uses, { max: 2, used: 0, recharge: 'long' });
+
+  // The class level cap follows the other class: 15 + 10 is cut down to 20 in total.
+  const capped = normalizeDraft({ ...draft, classLevel: 15, classLevel2: 10 });
+  assert.equal(capped.classLevel, 15);
+  assert.equal(capped.classLevel2, 5);
+  assert.equal(classTotalLevel(capped), 20);
+  const noSecond = normalizeDraft({ ...draft, classSlug2: null, classLevel: 20, classLevel2: 9 });
+  assert.equal(noSecond.classLevel, 20);
+  assert.equal(noSecond.classLevel2, 0);
+});
+
+test('draftFromCharacter seeds class slugs from the sheet label when no builder draft exists', () => {
+  const sheet = blankCharacter();
+  sheet.name = 'Zuldrak Jötunheim';
+  sheet.species = 'Goliath';
+  sheet.class_line = 'Barbarian 3 / Warlock 1';
+  const draft = draftFromCharacter(sheet);
+  assert.equal(draft.speciesSlug, 'goliath');
+  assert.equal(draft.classSlug, 'barbarian');
+  assert.equal(draft.classLevel, 3);
+  assert.equal(draft.classSlug2, 'warlock');
+  assert.equal(draft.classLevel2, 1);
+  assert.equal(classTotalLevel(draft), 4);
+});
+
+test('usesFromText reads limited-use trackers from feature text', () => {
+  assert.deepEqual(usesFromText('You have 2 uses per Long Rest and regain one on a Short Rest.'), { max: 2, used: 0, recharge: 'long' });
+  assert.deepEqual(usesFromText('You have 2 uses of Channel Divinity per Long Rest (regain one on a Short Rest).'), { max: 2, used: 0, recharge: 'long' });
+  assert.deepEqual(usesFromText('Once per Short Rest, you can reroll a check.'), { max: 1, used: 0, recharge: 'short' });
+  assert.equal(usesFromText('You can do this at will.'), null);
+});

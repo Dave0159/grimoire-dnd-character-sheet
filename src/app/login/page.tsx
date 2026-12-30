@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, LoaderCircle, Mail } from 'lucide-react';
 import { AuthFrame } from '@/components/AuthFrame';
 import {
+  enterDemo,
   getCurrentUser,
   isDemoMode,
   sendPasswordReset,
@@ -12,13 +13,13 @@ import {
   signInWithGoogle,
   signUp,
 } from '@/lib/backend';
+import { safeNextPath } from '@/lib/redirect';
 
 type Mode = 'signin' | 'signup' | 'reset';
 
 function safeNext(): string {
   if (typeof window === 'undefined') return '/dashboard';
-  const next = new URLSearchParams(window.location.search).get('next');
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+  return safeNextPath(new URLSearchParams(window.location.search).get('next'), window.location.origin);
 }
 
 export default function LoginPage() {
@@ -87,7 +88,7 @@ export default function LoginPage() {
     setError('');
     setBusy(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(safeNext());
       if (demo) {
         router.replace(safeNext());
         router.refresh();
@@ -102,8 +103,8 @@ export default function LoginPage() {
     setError('');
     setBusy(true);
     try {
-      await signIn('demo@local.test', 'demo123');
-      router.replace('/dashboard');
+      enterDemo();
+      router.replace(safeNext());
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not enter demo mode.');

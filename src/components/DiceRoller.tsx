@@ -19,8 +19,8 @@ import {
   type DiceType,
 } from '@/lib/dice';
 
-const ROLL_ANIMATION_MS = 540;
-const TICKER_MS = 55;
+const ROLL_ANIMATION_MS = 900;
+const TICKER_MS = 60;
 
 /** Simple inline SVG silhouettes; no icon library or WebGL needed. */
 const DIE_SHAPES: Record<DiceType, string> = {
@@ -62,8 +62,9 @@ type Phase = 'idle' | 'rolling' | 'done';
 /**
  * Compact floating dice drawer. Rolls stay on this device in localStorage and
  * never touch Supabase, so the sheet network stays light. Works in shared view.
+ * Pass `scope` (the character id) so every character sheet keeps its own history.
  */
-export function DiceRoller() {
+export function DiceRoller({ scope }: { scope?: string } = {}) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<DiceType>('d20');
   const [count, setCount] = useState(1);
@@ -75,8 +76,13 @@ export function DiceRoller() {
   const timers = useRef<number[]>([]);
 
   useEffect(() => {
-    setHistory(loadDiceHistory());
-  }, []);
+    setHistory(loadDiceHistory(scope));
+    clearTimers();
+    setResult(null);
+    setTicker(null);
+    setPhase('idle');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
 
   const clearTimers = useCallback(() => {
     for (const id of timers.current) {
@@ -106,7 +112,7 @@ export function DiceRoller() {
       setPhase('done');
       setHistory((previous) => {
         const next = pushDiceHistory(previous, rolled);
-        saveDiceHistory(next);
+        saveDiceHistory(next, scope);
         return next;
       });
     };
@@ -122,11 +128,11 @@ export function DiceRoller() {
     const interval = window.setInterval(() => setTicker(rollDice(type, count, modifier)), TICKER_MS);
     timers.current.push(interval);
     timers.current.push(window.setTimeout(finish, ROLL_ANIMATION_MS));
-  }, [clearTimers, type, count, modifier]);
+  }, [clearTimers, type, count, modifier, scope]);
 
   function clearHistory() {
     setHistory([]);
-    clearDiceHistory();
+    clearDiceHistory(scope);
   }
 
   return (
@@ -216,19 +222,19 @@ export function DiceRoller() {
           </button>
 
           <div
-            className="mt-3 rounded-lg border border-crimson/15 bg-[#fbf6ec] px-3 py-2.5 text-center"
+            className={`mt-3 rounded-lg border border-crimson/15 bg-[#fbf6ec] px-3 py-2.5 text-center ${rolling ? 'dice-roll-stage' : ''}`}
             aria-live="polite"
             aria-atomic="true"
           >
             {rolling && ticker ? (
               <>
-                <div className="flex flex-wrap items-center justify-center gap-1.5 text-crimson-dark">
+                <div className="flex flex-wrap items-center justify-center gap-2 text-crimson-dark">
                   {Array.from({ length: count }, (_, index) => (
                     <DieIcon
                       key={index}
                       type={type}
-                      className="dice-tumble h-8 w-8"
-                      style={{ animationDelay: `${index * 35}ms` }}
+                      className="dice-tumble h-11 w-11 drop-shadow-[0_5px_3px_rgba(92,29,20,0.28)]"
+                      style={{ animationDelay: `${(index % 4) * 70}ms`, animationDuration: `${430 + (index % 3) * 90}ms` }}
                     />
                   ))}
                 </div>
@@ -274,7 +280,10 @@ export function DiceRoller() {
                 </p>
               </div>
             ) : (
-              <p className="py-3 text-xs text-ink/50">Pick a die and roll.</p>
+              <p className="flex flex-col items-center gap-2 py-3 text-xs text-ink/50">
+                <DieIcon type={type} className="h-9 w-9 text-crimson/45" />
+                Pick a die and roll.
+              </p>
             )}
           </div>
 

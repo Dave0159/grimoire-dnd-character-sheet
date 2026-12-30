@@ -35,6 +35,7 @@ import { ItemEditorModal } from '@/components/sheet/ItemEditorModal';
 import { ItemManagerModal, type ManagerRow } from '@/components/sheet/ItemManagerModal';
 import { LeftColumn } from '@/components/sheet/LeftColumn';
 import { ManageCharacterModal } from '@/components/sheet/ManageCharacterModal';
+import { ManageDrawer } from '@/components/sheet/ManageDrawer';
 import { PrintSheet } from '@/components/sheet/PrintSheet';
 import { SkillsColumn } from '@/components/sheet/SkillsColumn';
 import { SpellLibraryModal } from '@/components/sheet/SpellLibraryModal';
@@ -69,11 +70,14 @@ import { exportCharacterPdf } from '@/lib/print';
 import {
   applyDamage,
   applyHeal,
+  XP_THRESHOLDS,
   asInt,
   clamp,
   formatMod,
+  levelFromXp,
   longRest,
   ordinal,
+  proficiencyBonus,
   sanitizeHp,
   shortRest,
   xpProgress,
@@ -273,7 +277,7 @@ function SheetHeader({
                   type="button"
                   onClick={onManage}
                   className="inline-flex min-h-8 items-center gap-1 rounded-md border border-white/20 bg-white/[0.07] px-2 py-1 text-[9px] font-extrabold uppercase tracking-[0.12em] text-stone-100 transition-colors hover:border-red-300/70 hover:bg-crimson/30"
-                  title="Edit name, level, HP maximum, AC, speed, and ability scores"
+                  title="Open the manage menu: levels, experience, settings, rests, share, and backup"
                 >
                   <Settings2 className="h-3 w-3" aria-hidden="true" />
                   Manage
@@ -439,6 +443,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
   const [tab, setTab] = useState<SheetTab>('actions');
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [conditionPicker, setConditionPicker] = useState<ConditionAnchor | null>(null);
   const [itemManager, setItemManager] = useState<ItemKind | null>(null);
@@ -1147,7 +1152,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
   }
 
   function handleManageSave(next: Character) {
-    setManageOpen(false);
+    setSettingsOpen(false);
     // Keep the newest HP, which viewers may have changed while this modal was open.
     void onChange((previous) => ({
       ...next,
@@ -1155,6 +1160,28 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
       temp_hp: previous.temp_hp,
       updated_at: previous.updated_at,
     }), 'Character updated.');
+  }
+
+  function handleExperienceSave(rawXp: number) {
+    if (!character || readOnly) return;
+    const xp = Math.max(0, Math.trunc(rawXp));
+    const level = levelFromXp(xp);
+    void onChange(
+      (previous) => ({
+        ...previous,
+        xp,
+        level,
+        xp_next: XP_THRESHOLDS[level] ?? XP_THRESHOLDS[XP_THRESHOLDS.length - 1],
+        proficiency_bonus: proficiencyBonus(level),
+      }),
+      'Experience updated.',
+    );
+  }
+
+  function openBuilderForLevels() {
+    if (!character || readOnly) return;
+    setManageOpen(false);
+    router.push(`/characters/${character.id}/builder?step=class&levelup=1`);
   }
 
   function handlePortraitFile(file: File) {
@@ -1316,7 +1343,44 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
       ) : null}
 
       {!readOnly && manageOpen ? (
-        <ManageCharacterModal character={character} onClose={() => setManageOpen(false)} onSave={handleManageSave} />
+        <ManageDrawer
+          character={character}
+          onClose={() => setManageOpen(false)}
+          onManageLevels={openBuilderForLevels}
+          onOpenSettings={() => {
+            setManageOpen(false);
+            setSettingsOpen(true);
+          }}
+          onExperienceSave={handleExperienceSave}
+          onShortRest={() => {
+            setManageOpen(false);
+            handleShortRest();
+          }}
+          onLongRest={() => {
+            setManageOpen(false);
+            handleLongRest();
+          }}
+          onShare={() => {
+            setManageOpen(false);
+            setShareOpen(true);
+          }}
+          onExport={() => {
+            setManageOpen(false);
+            exportBackup();
+          }}
+          onExportPdf={() => {
+            setManageOpen(false);
+            exportCharacterPdf(character.name);
+          }}
+          onImportFile={(file) => {
+            setManageOpen(false);
+            void importBackupFile(file);
+          }}
+        />
+      ) : null}
+
+      {!readOnly && settingsOpen ? (
+        <ManageCharacterModal character={character} onClose={() => setSettingsOpen(false)} onSave={handleManageSave} />
       ) : null}
 
       {!readOnly && shareOpen ? (
@@ -1408,7 +1472,7 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
         />
       ) : null}
 
-      <DiceRoller />
+      <DiceRoller scope={character.id} />
 
       {toast ? (
         <div

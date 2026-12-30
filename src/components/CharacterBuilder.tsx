@@ -16,6 +16,7 @@ import {
   blankCoins,
   buildCharacterFromDraft,
   choiceKey,
+  classTotalLevel,
   draftFromCharacter,
   draftIssues,
   loadDraftCatalog,
@@ -28,6 +29,7 @@ import {
   BUILDER_STEPS,
   type BuilderDraft,
   type BuilderStepId,
+  type ChoiceOwner,
   type ClassPackChoice,
   type DraftDetails,
 } from '@/lib/builder/types';
@@ -40,7 +42,7 @@ import { StepNext } from './builder/StepNext';
 import { StepSpecies } from './builder/StepSpecies';
 import { EMPTY_CATALOG } from '@/lib/builder/logic';
 
-type Owner = 'species' | 'background' | 'class';
+type Owner = ChoiceOwner;
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 function stripChoicePrefix(choices: BuilderDraft['choices'], prefix: string): BuilderDraft['choices'] {
@@ -65,6 +67,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState('');
+  const [levelUpFocus, setLevelUpFocus] = useState(false);
   const [portraitFile, setPortraitFile] = useState<File | null>(null);
   const [portraitBusy, setPortraitBusy] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
@@ -106,6 +109,13 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
           return;
         }
         const loadedDraft = draftFromCharacter(found);
+        // Manage -> Manage Character & Levels opens this route with ?step=class&levelup=1.
+        const params = new URLSearchParams(window.location.search);
+        const wantedStep = BUILDER_STEPS.findIndex((step) => step.id === params.get('step'));
+        const wantsLevelUp = params.get('levelup') === '1';
+        if (wantedStep >= 0) loadedDraft.step = wantedStep;
+        else if (wantsLevelUp) loadedDraft.step = BUILDER_STEPS.findIndex((step) => step.id === 'class');
+        if (wantsLevelUp) setLevelUpFocus(true);
         const loadedCatalog = await loadDraftCatalog(loadedDraft);
         if (!active) return;
         characterRef.current = found;
@@ -126,7 +136,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
 
   // Keep the resolved catalog entries in sync with the draft selections.
   const selectionKey = draft
-    ? `${draft.ruleset}|${draft.speciesSlug ?? ''}|${draft.backgroundSlug ?? ''}|${draft.classSlug ?? ''}`
+    ? `${draft.ruleset}|${draft.speciesSlug ?? ''}|${draft.backgroundSlug ?? ''}|${draft.classSlug ?? ''}|${draft.classSlug2 ?? ''}`
     : '';
   useEffect(() => {
     if (!draft) return;
@@ -189,7 +199,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
     setDraft((previous) => (previous ? { ...previous, details: { ...previous.details, ...partial } } : previous));
   }, []);
 
-  const setChoice = useCallback((owner: Owner, traitId: string, values: string[]) => {
+  const setChoice = useCallback((owner: ChoiceOwner, traitId: string, values: string[]) => {
     setDraft((previous) => {
       if (!previous) return previous;
       const key = choiceKey(owner, traitId);
@@ -212,6 +222,8 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
       let equipment = previous.equipment;
       let backgroundSlug = previous.backgroundSlug;
       let classSlug = previous.classSlug;
+      let classSlug2 = previous.classSlug2;
+      let classLevel2 = previous.classLevel2;
       const rulesetChanged = previous.ruleset !== species.ruleset;
       if (rulesetChanged) {
         if (catalog.background && catalog.background.ruleset !== species.ruleset) {
@@ -221,12 +233,24 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         }
         if (catalog.klass && catalog.klass.ruleset !== species.ruleset) {
           classSlug = null;
-          choices = stripChoicePrefix(choices, 'class:');
+          classSlug2 = null;
+          classLevel2 = 0;
+          choices = stripChoicePrefix(stripChoicePrefix(choices, 'class:'), 'class2:');
           equipment = { ...equipment, classPack: null };
         }
         if (equipment !== previous.equipment) equipment = { ...equipment, coins: blankCoins() };
       }
-      return { ...previous, ruleset: species.ruleset, speciesSlug: species.slug, backgroundSlug, classSlug, choices, equipment };
+      return {
+        ...previous,
+        ruleset: species.ruleset,
+        speciesSlug: species.slug,
+        backgroundSlug,
+        classSlug,
+        classSlug2,
+        classLevel2,
+        choices,
+        equipment,
+      };
     });
   }
 
@@ -249,6 +273,8 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
       };
       let speciesSlug = previous.speciesSlug;
       let classSlug = previous.classSlug;
+      let classSlug2 = previous.classSlug2;
+      let classLevel2 = previous.classLevel2;
       const rulesetChanged = previous.ruleset !== background.ruleset;
       if (rulesetChanged) {
         if (catalog.species && catalog.species.ruleset !== background.ruleset) {
@@ -257,7 +283,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         }
         if (catalog.klass && catalog.klass.ruleset !== background.ruleset) {
           classSlug = null;
-          choices = stripChoicePrefix(choices, 'class:');
+          classSlug2 = null;
+          classLevel2 = 0;
+          choices = stripChoicePrefix(stripChoicePrefix(choices, 'class:'), 'class2:');
           equipment = { ...equipment, classPack: null };
         }
         equipment = { ...equipment, coins: blankCoins() };
@@ -268,6 +296,8 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         backgroundSlug: background.slug,
         speciesSlug,
         classSlug,
+        classSlug2,
+        classLevel2,
         choices,
         equipment,
         backgroundAsiPlus2: null,
@@ -279,7 +309,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   function selectClass(klass: ClassOption) {
     setDraft((previous) => {
       if (!previous) return previous;
-      let choices = stripChoicePrefix(previous.choices, 'class:');
+      let choices = stripChoicePrefix(stripChoicePrefix(previous.choices, 'class:'), 'class2:');
       let equipment = { ...previous.equipment, classPack: null };
       let speciesSlug = previous.speciesSlug;
       let backgroundSlug = previous.backgroundSlug;
@@ -301,6 +331,8 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         ruleset: klass.ruleset,
         classSlug: klass.slug,
         classLevel: 1,
+        classSlug2: null,
+        classLevel2: 0,
         speciesSlug,
         backgroundSlug,
         choices,
@@ -315,11 +347,53 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         ? {
             ...previous,
             classSlug: null,
-            choices: stripChoicePrefix(previous.choices, 'class:'),
+            classSlug2: null,
+            classLevel2: 0,
+            choices: stripChoicePrefix(stripChoicePrefix(previous.choices, 'class:'), 'class2:'),
             equipment: { ...previous.equipment, classPack: null },
           }
         : previous,
     );
+  }
+
+  function selectSecondClass(klass: ClassOption) {
+    setDraft((previous) => {
+      if (!previous || !previous.classSlug || klass.slug === previous.classSlug) return previous;
+      const choices = stripChoicePrefix(previous.choices, 'class2:');
+      // The first class level is capped at 19 when a second class exists.
+      const classLevel = Math.min(previous.classLevel, 19);
+      const classLevel2 = Math.max(1, Math.min(1, 20 - classLevel));
+      return { ...previous, classLevel, classSlug2: klass.slug, classLevel2, choices };
+    });
+  }
+
+  function clearSecondClass() {
+    setDraft((previous) =>
+      previous
+        ? {
+            ...previous,
+            classSlug2: null,
+            classLevel2: 0,
+            choices: stripChoicePrefix(previous.choices, 'class2:'),
+          }
+        : previous,
+    );
+  }
+
+  function setClassLevel(level: number) {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const cap = 20 - (previous.classSlug2 ? previous.classLevel2 : 0);
+      return { ...previous, classLevel: clamp(level, 1, Math.max(1, cap)) };
+    });
+  }
+
+  function setSecondClassLevel(level: number) {
+    setDraft((previous) => {
+      if (!previous || !previous.classSlug2) return previous;
+      const cap = 20 - previous.classLevel;
+      return { ...previous, classLevel2: clamp(level, 1, Math.max(1, cap)) };
+    });
   }
 
   /* ---------------------------------------------------------------------- */
@@ -510,7 +584,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   return (
     <div className="min-h-screen">
       <div className="print:hidden">
-        <header className="bg-gradient-to-r from-[#232426] via-[#26272a] to-[#1d1e20] text-stone-100 shadow-lg shadow-black/20">
+        <header className="sticky top-0 z-30 bg-gradient-to-r from-[#232426] via-[#26272a] to-[#1d1e20] text-stone-100 shadow-lg shadow-black/20">
           <div className="mx-auto max-w-[1200px] px-3 sm:px-5">
             <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2">
               <Link href="/dashboard" className="flex items-center gap-2.5" aria-label="Grimoire dashboard">
@@ -529,9 +603,15 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
                 >
                   {saveLabel}
                 </span>
-                <Link href={`/characters/${character.id}`} className="btn btn-dark min-h-8 px-2.5 text-[10px]">
-                  Character Sheet
-                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleFinish()}
+                  disabled={finishing}
+                  className="btn btn-dark min-h-8 px-2.5 text-[10px]"
+                  title="Save the class levels and all other choices to the sheet, then open the sheet"
+                >
+                  {finishing ? 'Saving…' : 'Save & View Sheet'}
+                </button>
               </div>
             </div>
             <nav aria-label="Builder steps" className="no-scrollbar -mx-1 overflow-x-auto pb-0">
@@ -669,12 +749,22 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
             <StepClass
               draft={draft}
               klass={catalog.klass}
+              klass2={catalog.klass2 ?? null}
               maxHp={preview.max_hp}
-              hitDice={`${draft.classLevel}d${catalog.klass?.hitDie ?? 8}`}
+              hitDice={
+                draft.classSlug2 && catalog.klass2
+                  ? `${draft.classLevel}d${catalog.klass?.hitDie ?? 8} + ${draft.classLevel2}d${catalog.klass2.hitDie}`
+                  : `${draft.classLevel}d${catalog.klass?.hitDie ?? 8}`
+              }
+              characterLevel={classTotalLevel(draft)}
+              levelUpFocus={levelUpFocus}
               onSelect={selectClass}
               onClear={clearClass}
-              onChoice={(traitId, values) => setChoice('class', traitId, values)}
-              onLevel={(level) => patch({ classLevel: level })}
+              onSelectSecond={selectSecondClass}
+              onClearSecond={clearSecondClass}
+              onChoice={(owner, traitId, values) => setChoice(owner, traitId, values)}
+              onLevel={setClassLevel}
+              onLevel2={setSecondClassLevel}
             />
           ) : null}
           {stepIndex === 3 ? (

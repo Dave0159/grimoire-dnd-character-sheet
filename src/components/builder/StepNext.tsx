@@ -7,6 +7,7 @@ import { ABILITY_KEYS, formatMod } from '@/lib/dnd';
 import {
   abilityBreakdown,
   backgroundTraits,
+  classTotalLevel,
   draftInventoryItems,
   selectedValues,
   stepComplete,
@@ -28,7 +29,7 @@ interface Props {
 }
 
 function stepSummary(step: BuilderStepId, draft: BuilderDraft, catalog: BuilderCatalog): string {
-  const { species, background, klass } = catalog;
+  const { species, background, klass, klass2 } = catalog;
   if (step === 'species') {
     if (!species) return 'Not chosen';
     const picked = species.traits.filter((trait) => trait.choice && selectedValues(draft, 'species', trait.id).length > 0).length;
@@ -40,7 +41,9 @@ function stepSummary(step: BuilderStepId, draft: BuilderDraft, catalog: BuilderC
     return `${name} · PHB ${background.ruleset}${draft.details.alignment ? ` · ${draft.details.alignment}` : ''}`;
   }
   if (step === 'class') {
-    return klass ? `${klass.name} ${draft.classLevel} · d${klass.hitDie} Hit Die` : 'Not chosen';
+    if (!klass) return 'Not chosen';
+    const multiclass = draft.classSlug2 && klass2 ? ` / ${klass2.name} ${draft.classLevel2} (d${klass2.hitDie})` : '';
+    return `${klass.name} ${draft.classLevel} (d${klass.hitDie})${multiclass} · character level ${classTotalLevel(draft)} · Hit Die d${klass.hitDie}`;
   }
   if (step === 'abilities') {
     const rows = abilityBreakdown(draft, species, background);

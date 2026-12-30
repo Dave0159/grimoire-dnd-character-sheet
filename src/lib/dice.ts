@@ -154,10 +154,16 @@ export function pushDiceHistory(history: DiceRoll[], roll: DiceRoll): DiceRoll[]
   return [roll, ...history].slice(0, DICE_HISTORY_LIMIT);
 }
 
-export function loadDiceHistory(): DiceRoll[] {
+/** Each character sheet keeps its own history, e.g. "grimoire.dice.history.v1:<characterId>". */
+export function diceHistoryKey(scope?: string): string {
+  const clean = (scope ?? '').trim();
+  return clean ? `${DICE_HISTORY_KEY}:${clean}` : DICE_HISTORY_KEY;
+}
+
+export function loadDiceHistory(scope?: string): DiceRoll[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(DICE_HISTORY_KEY);
+    const raw = window.localStorage.getItem(diceHistoryKey(scope));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -170,19 +176,19 @@ export function loadDiceHistory(): DiceRoll[] {
   }
 }
 
-export function saveDiceHistory(history: DiceRoll[]): void {
+export function saveDiceHistory(history: DiceRoll[], scope?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DICE_HISTORY_KEY, JSON.stringify(history.slice(0, DICE_HISTORY_LIMIT)));
+    window.localStorage.setItem(diceHistoryKey(scope), JSON.stringify(history.slice(0, DICE_HISTORY_LIMIT)));
   } catch {
     // Storage can be full or blocked; the roller still works with in-memory history.
   }
 }
 
-export function clearDiceHistory(): void {
+export function clearDiceHistory(scope?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(DICE_HISTORY_KEY);
+    window.localStorage.removeItem(diceHistoryKey(scope));
   } catch {
     // Ignore blocked storage.
   }
