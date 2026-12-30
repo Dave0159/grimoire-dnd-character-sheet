@@ -441,7 +441,7 @@ test('draftIssues validates each ability method', () => {
 /* Draft normalization + mapping                                              */
 /* -------------------------------------------------------------------------- */
 
-test('normalizeDraft falls back safely and draftFromCharacter resumes saved state', () => {
+test('normalizeDraft falls back safely and draftFromCharacter resumes saved state', async () => {
   const safe = normalizeDraft(null);
   assert.equal(safe.ruleset, '2024');
   assert.equal(safe.step, 0);
@@ -478,13 +478,13 @@ test('normalizeDraft falls back safely and draftFromCharacter resumes saved stat
   const character = blankCharacter();
   character.name = 'Old Name';
   character.id = 'fixed-id';
-  const draft = draftFromCharacter(character);
+  const draft = await draftFromCharacter(character);
   assert.equal(draft.name, 'Old Name');
   character.name = 'Unnamed Adventurer';
-  assert.equal(draftFromCharacter(character).name, '', 'the default placeholder name is not copied');
+  assert.equal((await draftFromCharacter(character)).name, '', 'the default placeholder name is not copied');
 
   character.builder_state = { ...completeDwarfFighter2024(), step: 3 };
-  const resumed = draftFromCharacter(character);
+  const resumed = await draftFromCharacter(character);
   assert.equal(resumed.name, 'Brom Ironfist');
   assert.equal(resumed.step, 3);
   assert.equal(resumed.choices['class:weapon-mastery'].length, 3);
@@ -713,6 +713,7 @@ test('custom background, gold choices, Clear All, and manual items map correctly
     'class:skill-proficiencies': ['investigation', 'perception', 'sleight-of-hand', 'stealth'],
     'class:weapon-mastery': ['Dagger', 'Shortsword'],
     'class:expertise': ['Sleight of Hand', 'Stealth'],
+    'class:subclass': ['Thief'],
   };
   draft.backgroundAsiMode = '+1/+1/+1';
   draft.backgroundCustom = {
@@ -907,18 +908,55 @@ test('multiclass: a second class adds levels, HP, and features; the total stays 
   assert.equal(noSecond.classLevel2, 0);
 });
 
-test('draftFromCharacter seeds class slugs from the sheet label when no builder draft exists', () => {
+test('draftFromCharacter fills a complete draft from a sheet without builder state', async () => {
   const sheet = blankCharacter();
   sheet.name = 'Zuldrak Jötunheim';
   sheet.species = 'Goliath';
   sheet.class_line = 'Barbarian 3 / Warlock 1';
-  const draft = draftFromCharacter(sheet);
+  sheet.background.background = 'Soldier';
+  sheet.ability_scores = { str: 17, dex: 13, con: 15, int: 10, wis: 12, cha: 8 };
+  sheet.skills.athletics.proficient = true;
+  sheet.skills.perception.proficient = true;
+  sheet.inventory.items = [
+    { ...sheet.inventory.items[0], id: 'kept-item', name: 'Imported Axe', category: 'equipment', source: 'PDF import', tags: ['Weapon'] },
+  ];
+  sheet.inventory.coins.gp = 12;
+  const draft = await draftFromCharacter(sheet);
   assert.equal(draft.speciesSlug, 'goliath');
+  assert.equal(draft.speciesRuleset, '2024');
+  assert.equal(draft.backgroundSlug, 'soldier');
   assert.equal(draft.classSlug, 'barbarian');
   assert.equal(draft.classLevel, 3);
   assert.equal(draft.classSlug2, 'warlock');
   assert.equal(draft.classLevel2, 1);
   assert.equal(classTotalLevel(draft), 4);
+  assert.equal(draft.abilityOverride.str, 17, 'imported ability scores stay on the sheet');
+  assert.equal(draft.equipment.classPack, 'skip', 'imported gear is not replaced by a new pack');
+  assert.equal(draft.equipment.items.some((item) => item.name === 'Imported Axe'), true);
+  assert.equal(draft.equipment.coins.gp, 12);
+  assert.equal(draft.choices['class:skill-proficiencies'].includes('athletics'), true, 'class skills come from the sheet');
+
+  const catalog = await loadDraftCatalog(draft);
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.species, [], 'species is complete');
+  assert.deepEqual(issues.background, [], 'background is complete');
+  assert.deepEqual(issues.abilities, [], 'abilities are complete');
+  assert.deepEqual(issues.equipment, [], 'equipment is complete');
+
+  // A 2014 sheet label such as "Hill Dwarf" and a class line with a subclass name still resolve.
+  const imported = blankCharacter();
+  imported.name = 'Imported Hero';
+  imported.species = 'Hill Dwarf';
+  imported.class_line = 'Fighter 3 (Champion)';
+  imported.background.background = 'Soldier';
+  imported.ruleset = '2014';
+  const importedDraft = await draftFromCharacter(imported);
+  assert.equal(importedDraft.speciesSlug, 'dwarf');
+  assert.equal(importedDraft.speciesRuleset, '2014');
+  assert.deepEqual(importedDraft.choices['species:subrace'], ['Hill Dwarf']);
+  assert.equal(importedDraft.classSlug, 'fighter');
+  assert.equal(importedDraft.classLevel, 3);
+  assert.deepEqual(importedDraft.choices['class:martial-archetype'], ['Champion']);
 });
 
 test('usesFromText reads limited-use trackers from feature text', () => {
@@ -926,4 +964,63 @@ test('usesFromText reads limited-use trackers from feature text', () => {
   assert.deepEqual(usesFromText('You have 2 uses of Channel Divinity per Long Rest (regain one on a Short Rest).'), { max: 2, used: 0, recharge: 'long' });
   assert.deepEqual(usesFromText('Once per Short Rest, you can reroll a check.'), { max: 1, used: 0, recharge: 'short' });
   assert.equal(usesFromText('You can do this at will.'), null);
+});
+
+test('2024 subclasses: the pick adds concrete subclass features and drops the placeholders', () => {
+  const fighter = CLASSES_2024.find((klass) => klass.slug === 'fighter')!;
+  const picker = fighter.features.find((trait) => trait.id === 'subclass')!;
+  assert.equal(picker.subclassChoice, true);
+  assert.equal(picker.level, 3);
+  assert.deepEqual(picker.choice?.options?.map((option) => option.value), ['Battle Master', 'Champion', 'Eldritch Knight', 'Psi Warrior']);
+  for (const klass of CLASSES_2024) {
+    const id = klass.slug;
+    const option = klass.features.find((trait) => trait.id === 'subclass')!.choice!.options![0].value;
+    const active = availableClassFeatures(klass, 20, { [`class:subclass`]: [option] });
+    assert.equal(active.some((trait) => trait.id.startsWith('subclass-feature-')), false, `${id} placeholders are replaced`);
+    assert.ok(active.some((trait) => trait.subclass === option), `${id} has subclass features`);
+  }
+  const champion = { 'class:subclass': ['Champion'] };
+  assert.equal(availableClassFeatures(fighter, 2, champion).some((trait) => trait.id.startsWith('sub-champion-')), false);
+  assert.equal(availableClassFeatures(fighter, 3, champion).some((trait) => trait.id.startsWith('sub-champion-')), true);
+  assert.equal(availableClassFeatures(fighter, 3, champion).some((trait) => trait.id.startsWith('sub-battle-master-')), false);
+  assert.equal(availableClassFeatures(fighter, 7).some((trait) => trait.id === 'subclass-feature-7'), true, 'no pick keeps the placeholder');
+  assert.equal(availableClassFeatures(fighter, 7, champion).some((trait) => trait.id === 'subclass-feature-7'), false);
+});
+
+test('2014 additional subclasses: the class pick loads the extra features; core subclasses keep placeholders', async () => {
+  const cleric = (await getClassBySlug('cleric', '2014'))!;
+  const light = availableClassFeatures(cleric, 20, { 'class:divine-domain': ['Light'] });
+  assert.ok(light.filter((trait) => trait.subclass === 'Light').length >= 4, 'Light domain features load');
+  assert.equal(light.some((trait) => trait.id === 'subclass-feature-8'), false, 'Light has a real level 8 feature');
+  const life = availableClassFeatures(cleric, 20, { 'class:divine-domain': ['Life'] });
+  assert.equal(life.some((trait) => trait.id === 'subclass-feature-8'), true, 'Life keeps the core placeholder');
+  const wizard = (await getClassBySlug('wizard', '2014'))!;
+  const abjurer = availableClassFeatures(wizard, 14, { 'class:arcane-tradition': ['School of Abjuration'] });
+  assert.equal(abjurer.filter((trait) => trait.subclass === 'School of Abjuration').length, 5, 'Wizard school features load');
+  const draft = completeHillDwarfCleric2014();
+  draft.classLevel = 17;
+  draft.choices = { ...draft.choices, 'class:divine-domain': ['Light'] };
+  const catalog = await loadDraftCatalog(draft);
+  const sheet = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(sheet.features.some((feature) => feature.name === 'Corona of Light'), true, 'subclass features reach the sheet');
+  assert.equal(sheet.features.some((feature) => feature.name === 'Subclass Feature'), false);
+});
+
+test('mixed-edition picks keep their own ruleset and are looked up with it', async () => {
+  const draft = completeDwarfFighter2024();
+  draft.speciesSlug = 'dwarf';
+  draft.speciesRuleset = '2014';
+  draft.backgroundSlug = 'acolyte';
+  draft.backgroundRuleset = '2014';
+  draft.classRuleset = '2024';
+  const normalized = normalizeDraft(JSON.parse(JSON.stringify(draft)));
+  assert.equal(normalized.speciesRuleset, '2014');
+  assert.equal(normalized.backgroundRuleset, '2014');
+  assert.equal(normalized.classRuleset, '2024');
+  const catalog = await loadDraftCatalog(normalized);
+  assert.equal(catalog.species?.ruleset, '2014');
+  assert.equal(catalog.background?.ruleset, '2014');
+  assert.equal(catalog.klass?.ruleset, '2024');
+  assert.equal(catalog.klass2, null);
+  assert.equal(normalizeDraft({ speciesRuleset: 'nope', backgroundRuleset: 7 }).speciesRuleset, null);
 });

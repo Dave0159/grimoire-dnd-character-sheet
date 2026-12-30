@@ -80,11 +80,15 @@ export interface BuilderDraft {
   step: number;
   name: string;
   avatarBase64: string | null;
-  /** Ruleset selected by the Source filter in Step 1. Also sets Character.ruleset. */
+  /** Main ruleset of the character (last picked class/species/background). */
   ruleset: Ruleset;
   speciesSlug: string | null;
+  /** Edition of each pick, so 2014 and 2024 entries can be mixed without clearing the others. */
+  speciesRuleset: Ruleset | null;
   backgroundSlug: string | null;
+  backgroundRuleset: Ruleset | null;
   classSlug: string | null;
+  classRuleset: Ruleset | null;
   /** Optional second class for multiclassing. Total character level is classLevel + classLevel2 (max 20). */
   classSlug2: string | null;
   classLevel2: number;

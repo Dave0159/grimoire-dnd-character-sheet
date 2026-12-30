@@ -1,8 +1,9 @@
 /**
  * PHB 2024 (SRD 5.2) core classes.
  * Class features for levels 1-20 come from features2024a.ts and features2024b.ts
- * (source: classes.md). Manual picks (skills, Weapon Mastery, Fighting Style,
- * Divine Order, Primal Order, Metamagic, Eldritch Invocations, Scholar) are TraitChoice items.
+ * (source: classes.md). Subclass features live in subclasses2024.ts (source: phb_2024_subclasses.md).
+ * Manual picks (skills, Weapon Mastery, Fighting Style, Divine Order, Primal Order, Subclass,
+ * Metamagic, Eldritch Invocations, Scholar) are TraitChoice items.
  */
 import { attachClassSkills, fightingStyleTrait, masteryTrait, multiTrait, singleTrait } from './helpers';
 import { FEATURES_2024_A } from './features2024a';
@@ -26,7 +27,10 @@ function k(
   choices: Trait[],
 ): ClassOption {
   // Merge the automatic features with the manual choice traits, ordered by level.
-  const features = [...(FEATURES_2024[slug] ?? []), ...choices]
+  // A choice trait replaces the automatic placeholder with the same id (e.g. `subclass`).
+  const choiceIds = new Set(choices.map((trait) => trait.id));
+  const features = [...(FEATURES_2024[slug] ?? []).filter((trait) => !choiceIds.has(trait.id)), ...choices]
+    .map((trait) => (trait.id === 'subclass' ? { ...trait, subclassChoice: true } : trait))
     .map((trait, index) => ({ trait, index }))
     .sort((a, b) => (a.trait.level ?? 1) - (b.trait.level ?? 1) || a.index - b.index)
     .map((entry) => entry.trait);
@@ -87,6 +91,98 @@ const WIZARD_SCHOLAR_SKILLS = [
   'Arcana', 'History', 'Insight', 'Investigation', 'Medicine', 'Nature', 'Religion',
 ].map((name) => ({ value: name, label: name }));
 
+/** Subclass options per class, from `phb_2024_subclasses.md`. Values match the feature data. */
+const SUBCLASS_OPTIONS_2024: Record<string, { value: string; description: string }[]> = {
+  barbarian: [
+    { value: 'Path of the Berserker', description: 'Frenzy, Mindless Rage, Retaliation, Intimidating Presence.' },
+    { value: 'Path of the Wild Heart', description: 'Animal Speaker, Rage of the Wilds, Aspect of the Wilds.' },
+    { value: 'Path of the World Tree', description: 'Vitality of the Tree, Branches of the Tree, Battering Roots.' },
+    { value: 'Path of the Zealot', description: 'Divine Fury, Warrior of the Gods, Fanatical Focus.' },
+  ],
+  bard: [
+    { value: 'College of Dance', description: 'Dazzling Footwork, Inspiring Movement, Tandem Footwork.' },
+    { value: 'College of Glamour', description: 'Beguiling Magic, Mantle of Inspiration, Mantle of Majesty.' },
+    { value: 'College of Lore', description: 'Bonus Proficiencies, Cutting Words, Magical Discoveries.' },
+    { value: 'College of Valor', description: 'Combat Inspiration, Martial Training, Extra Attack.' },
+  ],
+  cleric: [
+    { value: 'Life Domain', description: 'Disciple of Life, Preserve Life, Blessed Healer, Supreme Healing.' },
+    { value: 'Light Domain', description: 'Radiance of the Dawn, Warding Flare, Corona of Light.' },
+    { value: 'Trickery Domain', description: 'Blessing of the Trickster, Invoke Duplicity, Improved Duplicity.' },
+    { value: 'War Domain', description: 'Guided Strike, War Priest, War God’s Blessing, Avatar of Battle.' },
+  ],
+  druid: [
+    { value: 'Circle of the Land', description: 'Circle Spells, Land’s Aid, Natural Recovery, Nature’s Sanctuary.' },
+    { value: 'Circle of the Moon', description: 'Circle Forms, Moon Spells, Moonlight Step, Lunar Form.' },
+    { value: 'Circle of the Sea', description: 'Sea Spells, Wrath of the Sea, Stormborn, Oceanic Gift.' },
+    { value: 'Circle of the Stars', description: 'Star Map, Starry Form, Cosmic Omen, Full of Stars.' },
+  ],
+  fighter: [
+    { value: 'Battle Master', description: 'Combat Superiority maneuvers, Student of War, Know Your Enemy.' },
+    { value: 'Champion', description: 'Improved Critical, Remarkable Athlete, Superior Critical, Survivor.' },
+    { value: 'Eldritch Knight', description: 'Wizard spellcasting, War Bond, War Magic, Arcane Charge.' },
+    { value: 'Psi Warrior', description: 'Psionic Power, Telekinetic Adept, Bulwark of Force.' },
+  ],
+  monk: [
+    { value: 'Warrior of Mercy', description: 'Hand of Harm, Hand of Healing, Flurry of Healing and Harm.' },
+    { value: 'Warrior of Shadow', description: 'Shadow Arts, Shadow Step, Cloak of Shadows.' },
+    { value: 'Warrior of the Elements', description: 'Elemental Attunement, Elemental Burst, Stride of the Elements.' },
+    { value: 'Warrior of the Open Hand', description: 'Open Hand Technique, Wholeness of Body, Quivering Palm.' },
+  ],
+  paladin: [
+    { value: 'Oath of Devotion', description: 'Sacred Weapon, Aura of Devotion, Holy Nimbus.' },
+    { value: 'Oath of Glory', description: 'Inspiring Smite, Peerless Athlete, Glorious Defense.' },
+    { value: 'Oath of the Ancients', description: 'Nature’s Wrath, Aura of Warding, Elder Champion.' },
+    { value: 'Oath of Vengeance', description: 'Vow of Enmity, Relentless Avenger, Avenging Angel.' },
+  ],
+  ranger: [
+    { value: 'Beast Master', description: 'Primal Companion, Exceptional Training, Bestial Fury.' },
+    { value: 'Fey Wanderer', description: 'Dreadful Strikes, Beguiling Twist, Misty Wanderer.' },
+    { value: 'Gloom Stalker', description: 'Dread Ambusher, Umbral Sight, Stalker’s Flurry.' },
+    { value: 'Hunter', description: 'Hunter’s Lore, Hunter’s Prey, Superior Hunter’s Defense.' },
+  ],
+  rogue: [
+    { value: 'Arcane Trickster', description: 'Wizard spellcasting, Mage Hand Legerdemain, Spell Thief.' },
+    { value: 'Assassin', description: 'Assassinate, Infiltration Expertise, Death Strike.' },
+    { value: 'Soulknife', description: 'Psionic Power, Psychic Blades, Soul Blades, Rend Mind.' },
+    { value: 'Thief', description: 'Fast Hands, Second-Story Work, Use Magic Device.' },
+  ],
+  sorcerer: [
+    { value: 'Aberrant Sorcery', description: 'Psionic Spells, Telepathic Speech, Warping Implosion.' },
+    { value: 'Clockwork Sorcery', description: 'Clockwork Spells, Restore Balance, Clockwork Cavalcade.' },
+    { value: 'Draconic Sorcery', description: 'Draconic Resilience, Elemental Affinity, Dragon Wings.' },
+    { value: 'Wild Magic Sorcery', description: 'Wild Magic Surge, Tides of Chaos, Controlled Chaos.' },
+  ],
+  warlock: [
+    { value: 'Archfey Patron', description: 'Archfey Spells, Steps of the Fey, Misty Escape.' },
+    { value: 'Celestial Patron', description: 'Celestial Spells, Healing Light, Searing Vengeance.' },
+    { value: 'Fiend Patron', description: 'Fiend Spells, Dark One’s Blessing, Hurl Through Hell.' },
+    { value: 'Great Old One Patron', description: 'Spells, Awakened Mind, Psychic Spells, Create Thrall.' },
+  ],
+  wizard: [
+    { value: 'Abjurer', description: 'Abjuration Savant, Arcane Ward, Spell Breaker.' },
+    { value: 'Diviner', description: 'Divination Savant, Portent, Expert Divination.' },
+    { value: 'Evoker', description: 'Evocation Savant, Sculpt Spells, Overchannel.' },
+    { value: 'Illusionist', description: 'Illusion Savant, Improved Illusions, Illusory Reality.' },
+  ],
+};
+
+const CLASS_NAMES_2024: Record<string, string> = {
+  barbarian: 'Barbarian', bard: 'Bard', cleric: 'Cleric', druid: 'Druid', fighter: 'Fighter', monk: 'Monk',
+  paladin: 'Paladin', ranger: 'Ranger', rogue: 'Rogue', sorcerer: 'Sorcerer', warlock: 'Warlock', wizard: 'Wizard',
+};
+
+function subclassTrait(slug: string): Trait {
+  const options = (SUBCLASS_OPTIONS_2024[slug] ?? []).map((option) => ({ ...option, label: option.value }));
+  return singleTrait(
+    'subclass',
+    `${CLASS_NAMES_2024[slug] ?? 'Class'} Subclass`,
+    'Choose your subclass. Its features are added automatically as your class level reaches them.',
+    options,
+    3,
+  );
+}
+
 /** Manual choice traits per class; the level 1-20 feature text lives in features2024a/b.ts. */
 const CHOICES_2024: Record<string, Trait[]> = {
   barbarian: [masteryTrait(2, 1)],
@@ -121,6 +217,9 @@ const CHOICES_2024: Record<string, Trait[]> = {
     multiTrait('scholar', 'Scholar', 'Choose one skill from Arcana, History, Investigation, Medicine, Nature, or Religion in which you have proficiency. You have Expertise in the chosen skill.', 1, WIZARD_SCHOLAR_SKILLS, 2),
   ],
 };
+
+// Every class gains its subclass picker at level 3; concrete features live in subclasses2024.ts.
+for (const [slug, choices] of Object.entries(CHOICES_2024)) choices.push(subclassTrait(slug));
 
 export const CLASSES_2024: ClassOption[] = [
   k('barbarian', 'Barbarian', 'Rage-fueled warrior of primal fury.',

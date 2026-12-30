@@ -7,7 +7,7 @@ import { ModalShell } from '@/components/sheet/ModalShell';
 import { assetSrc } from '@/data/dnd/assets';
 import { ABILITY_SHORT, SOURCE_LABELS } from '@/data/dnd/options';
 import type { ClassOption, Trait } from '@/data/dnd/types';
-import { availableClassFeatures, choiceIsComplete, classTotalLevel, selectedValues } from '@/lib/builder/logic';
+import { availableClassFeatures, choiceIsComplete, classTotalLevel, higherClassFeatures, selectedValues } from '@/lib/builder/logic';
 import type { BuilderDraft, ChoiceOwner } from '@/lib/builder/types';
 import { proficiencyBonus } from '@/lib/dnd';
 import { Accordion, BuilderCard, ListStatus, SearchBox, SourceBadge, TraitAccordion } from './BuilderBits';
@@ -82,8 +82,8 @@ function ActiveClass({
   onChoice: (owner: ChoiceOwner, traitId: string, values: string[]) => void;
   children?: React.ReactNode;
 }) {
-  const active = availableClassFeatures(klass, level);
-  const higher = klass.features.filter((feature) => (feature.level ?? 1) > level);
+  const active = availableClassFeatures(klass, level, draft.choices, owner);
+  const higher = higherClassFeatures(klass, level, draft.choices, owner);
   const summary = traitSummary(klass);
   const levels = range(1, Math.max(1, maxLevel));
 
@@ -237,9 +237,10 @@ export function StepClass({
   const [confirm, setConfirm] = useState<{ klass: ClassOption; second: boolean } | null>(null);
   const hasFirst = !!(draft.classSlug && klass);
   const hasSecond = !!(draft.classSlug2 && klass2);
+  const classRuleset = draft.classRuleset ?? draft.ruleset;
   // A second class must use the same ruleset as the first class.
   const secondMode = hasFirst && picker === 'second';
-  const { entries, loading, error } = useClassList(secondMode ? draft.ruleset : source, query);
+  const { entries, loading, error } = useClassList(secondMode ? classRuleset : source, query);
   const total = classTotalLevel(draft);
   const mainMax = 20 - (hasSecond ? draft.classLevel2 : 0);
   const secondMax = 20 - draft.classLevel;
@@ -249,7 +250,7 @@ export function StepClass({
   if (picking) {
     const second = picking === 'second';
     const listEntries = entries
-      .filter((entry) => (second ? entry.ruleset === draft.ruleset : true))
+      .filter((entry) => (second ? entry.ruleset === classRuleset : true))
       .filter((entry) => (second ? entry.slug !== klass?.slug : true));
     return (
       <div className="space-y-3">
@@ -272,12 +273,12 @@ export function StepClass({
               <span className="sheet-label mb-1 block">Filter Source</span>
               <select
                 id="class-source"
-                value={second ? draft.ruleset : source}
+                value={second ? classRuleset : source}
                 disabled={second}
                 onChange={(event) => setSource(event.target.value)}
                 className="field min-h-10 text-sm disabled:opacity-70"
               >
-                <option value={draft.ruleset}>{draft.ruleset === '2014' ? 'PHB 2014 (5e Core Rules)' : 'PHB 2024 (5.5e Core Rules)'}</option>
+                <option value={classRuleset}>{classRuleset === '2014' ? 'PHB 2014 (5e Core Rules)' : 'PHB 2024 (5.5e Core Rules)'}</option>
                 <option value="all">All Sources</option>
                 <option value="2014">PHB 2014 (5e Core Rules)</option>
                 <option value="2024">PHB 2024 (5.5e Core Rules)</option>

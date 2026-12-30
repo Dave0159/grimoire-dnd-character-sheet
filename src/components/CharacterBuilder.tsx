@@ -108,7 +108,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
           setLoading(false);
           return;
         }
-        const loadedDraft = draftFromCharacter(found);
+        const loadedDraft = await draftFromCharacter(found);
         // Manage -> Manage Character & Levels opens this route with ?step=class&levelup=1.
         const params = new URLSearchParams(window.location.search);
         const wantedStep = BUILDER_STEPS.findIndex((step) => step.id === params.get('step'));
@@ -136,7 +136,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
 
   // Keep the resolved catalog entries in sync with the draft selections.
   const selectionKey = draft
-    ? `${draft.ruleset}|${draft.speciesSlug ?? ''}|${draft.backgroundSlug ?? ''}|${draft.classSlug ?? ''}|${draft.classSlug2 ?? ''}`
+    ? `${draft.ruleset}|${draft.speciesRuleset ?? ''}|${draft.speciesSlug ?? ''}|${draft.backgroundRuleset ?? ''}|${draft.backgroundSlug ?? ''}|${draft.classRuleset ?? ''}|${draft.classSlug ?? ''}|${draft.classSlug2 ?? ''}`
     : '';
   useEffect(() => {
     if (!draft) return;
@@ -215,41 +215,17 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   /* Selection handlers (keep rulesets consistent across steps)             */
   /* ---------------------------------------------------------------------- */
 
+  // Picks from different editions can be mixed (for example a 2014 species with a 2024
+  // background). Each pick keeps its own ruleset, so choosing one never clears the others.
   function selectSpecies(species: SpeciesOption) {
     setDraft((previous) => {
       if (!previous) return previous;
-      let choices = stripChoicePrefix(previous.choices, 'species:');
-      let equipment = previous.equipment;
-      let backgroundSlug = previous.backgroundSlug;
-      let classSlug = previous.classSlug;
-      let classSlug2 = previous.classSlug2;
-      let classLevel2 = previous.classLevel2;
-      const rulesetChanged = previous.ruleset !== species.ruleset;
-      if (rulesetChanged) {
-        if (catalog.background && catalog.background.ruleset !== species.ruleset) {
-          backgroundSlug = null;
-          choices = stripChoicePrefix(choices, 'background:');
-          equipment = { ...equipment, backgroundMode: null };
-        }
-        if (catalog.klass && catalog.klass.ruleset !== species.ruleset) {
-          classSlug = null;
-          classSlug2 = null;
-          classLevel2 = 0;
-          choices = stripChoicePrefix(stripChoicePrefix(choices, 'class:'), 'class2:');
-          equipment = { ...equipment, classPack: null };
-        }
-        if (equipment !== previous.equipment) equipment = { ...equipment, coins: blankCoins() };
-      }
       return {
         ...previous,
         ruleset: species.ruleset,
         speciesSlug: species.slug,
-        backgroundSlug,
-        classSlug,
-        classSlug2,
-        classLevel2,
-        choices,
-        equipment,
+        speciesRuleset: species.ruleset,
+        choices: stripChoicePrefix(previous.choices, 'species:'),
       };
     });
   }
@@ -257,7 +233,12 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   function clearSpecies() {
     setDraft((previous) =>
       previous
-        ? { ...previous, speciesSlug: null, choices: stripChoicePrefix(previous.choices, 'species:') }
+        ? {
+            ...previous,
+            speciesSlug: null,
+            speciesRuleset: null,
+            choices: stripChoicePrefix(previous.choices, 'species:'),
+          }
         : previous,
     );
   }
@@ -265,41 +246,17 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   function selectBackground(background: BackgroundOption) {
     setDraft((previous) => {
       if (!previous) return previous;
-      let choices = stripChoicePrefix(previous.choices, 'background:');
-      let equipment = {
-        ...previous.equipment,
-        backgroundMode:
-          background.ruleset === '2024' && background.goldAlternative ? ('equipment' as const) : previous.equipment.backgroundMode,
-      };
-      let speciesSlug = previous.speciesSlug;
-      let classSlug = previous.classSlug;
-      let classSlug2 = previous.classSlug2;
-      let classLevel2 = previous.classLevel2;
-      const rulesetChanged = previous.ruleset !== background.ruleset;
-      if (rulesetChanged) {
-        if (catalog.species && catalog.species.ruleset !== background.ruleset) {
-          speciesSlug = null;
-          choices = stripChoicePrefix(choices, 'species:');
-        }
-        if (catalog.klass && catalog.klass.ruleset !== background.ruleset) {
-          classSlug = null;
-          classSlug2 = null;
-          classLevel2 = 0;
-          choices = stripChoicePrefix(stripChoicePrefix(choices, 'class:'), 'class2:');
-          equipment = { ...equipment, classPack: null };
-        }
-        equipment = { ...equipment, coins: blankCoins() };
-      }
       return {
         ...previous,
         ruleset: background.ruleset,
         backgroundSlug: background.slug,
-        speciesSlug,
-        classSlug,
-        classSlug2,
-        classLevel2,
-        choices,
-        equipment,
+        backgroundRuleset: background.ruleset,
+        choices: stripChoicePrefix(previous.choices, 'background:'),
+        equipment: {
+          ...previous.equipment,
+          backgroundMode:
+            background.ruleset === '2024' && background.goldAlternative ? 'equipment' : previous.equipment.backgroundMode,
+        },
         backgroundAsiPlus2: null,
         backgroundAsiPlus1: [],
       };
@@ -309,34 +266,16 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   function selectClass(klass: ClassOption) {
     setDraft((previous) => {
       if (!previous) return previous;
-      let choices = stripChoicePrefix(stripChoicePrefix(previous.choices, 'class:'), 'class2:');
-      let equipment = { ...previous.equipment, classPack: null };
-      let speciesSlug = previous.speciesSlug;
-      let backgroundSlug = previous.backgroundSlug;
-      const rulesetChanged = previous.ruleset !== klass.ruleset;
-      if (rulesetChanged) {
-        if (catalog.species && catalog.species.ruleset !== klass.ruleset) {
-          speciesSlug = null;
-          choices = stripChoicePrefix(choices, 'species:');
-        }
-        if (catalog.background && catalog.background.ruleset !== klass.ruleset) {
-          backgroundSlug = null;
-          choices = stripChoicePrefix(choices, 'background:');
-          equipment = { ...equipment, backgroundMode: null };
-        }
-        equipment = { ...equipment, coins: blankCoins() };
-      }
       return {
         ...previous,
         ruleset: klass.ruleset,
         classSlug: klass.slug,
+        classRuleset: klass.ruleset,
         classLevel: 1,
         classSlug2: null,
         classLevel2: 0,
-        speciesSlug,
-        backgroundSlug,
-        choices,
-        equipment,
+        choices: stripChoicePrefix(stripChoicePrefix(previous.choices, 'class:'), 'class2:'),
+        equipment: { ...previous.equipment, classPack: null },
       };
     });
   }
@@ -347,6 +286,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
         ? {
             ...previous,
             classSlug: null,
+            classRuleset: null,
             classSlug2: null,
             classLevel2: 0,
             choices: stripChoicePrefix(stripChoicePrefix(previous.choices, 'class:'), 'class2:'),

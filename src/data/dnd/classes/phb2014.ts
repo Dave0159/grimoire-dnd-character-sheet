@@ -1,8 +1,9 @@
 /**
  * PHB 2014 (SRD 5.1) core classes. Starting equipment still comes from
  * equipment.ts (CLASS_EQUIPMENT['2014']). Automatic class features for levels 1-20
- * come from features2014.ts (source: phb_2014_classes_features.md). Manual picks
- * (skills, Fighting Style, Expertise, subclasses, Metamagic, Favored Enemy,
+ * come from features2014.ts (source: phb_2014_classes_features.md). Additional subclass
+ * features come from subclasses2014.ts (source: phb_2014_additional_subclasses.md).
+ * Manual picks (skills, Fighting Style, Expertise, subclasses, Metamagic, Favored Enemy,
  * Natural Explorer) are TraitChoice items defined here.
  */
 import { attachClassSkills, fightingStyleTrait, multiTrait, singleTrait } from './helpers';
@@ -191,6 +192,17 @@ const CHOICES_2014: Record<string, Trait[]> = {
     ], 2),
   ],
 };
+
+// Mark the subclass pickers; concrete subclass features live in subclasses2014.ts.
+const SUBCLASS_TRAIT_IDS = new Set([
+  'primal-path', 'bard-college', 'divine-domain', 'druid-circle', 'martial-archetype', 'monastic-tradition',
+  'sacred-oath', 'ranger-archetype', 'roguish-archetype', 'sorcerous-origin', 'otherworldly-patron', 'arcane-tradition',
+]);
+for (const choices of Object.values(CHOICES_2014)) {
+  for (const trait of choices) {
+    if (SUBCLASS_TRAIT_IDS.has(trait.id)) trait.subclassChoice = true;
+  }
+}
 
 export const CLASSES_2014: ClassOption[] = [
   k('barbarian', 'Barbarian', 'Rage-fueled warrior of primal fury.',

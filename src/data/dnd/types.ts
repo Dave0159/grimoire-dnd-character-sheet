@@ -66,6 +66,10 @@ export interface Trait {
   choice?: TraitChoice;
   /** Level-scaled text and tracker for class features. */
   scaling?: TraitScaling[];
+  /** Subclass option value this feature belongs to (from the class's subclass picker). */
+  subclass?: string;
+  /** Marks the class trait that holds the subclass picker. */
+  subclassChoice?: boolean;
   /** Resolved limited-use tracker (set by availableClassFeatures when scaling applies). */
   uses?: { max: number; used: number; recharge: 'short' | 'long' } | null;
 }
