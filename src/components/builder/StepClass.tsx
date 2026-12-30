@@ -7,7 +7,17 @@ import { ModalShell } from '@/components/sheet/ModalShell';
 import { assetSrc } from '@/data/dnd/assets';
 import { ABILITY_SHORT, SOURCE_LABELS } from '@/data/dnd/options';
 import type { ClassOption, Trait } from '@/data/dnd/types';
-import { availableClassFeatures, choiceIsComplete, classTotalLevel, higherClassFeatures, selectedValues } from '@/lib/builder/logic';
+import {
+  availableClassFeatures,
+  availableFeats,
+  choiceIsComplete,
+  classTotalLevel,
+  expandedRulesEnabled,
+  featKey,
+  filterExpandedTrait,
+  higherClassFeatures,
+  selectedValues,
+} from '@/lib/builder/logic';
 import type { BuilderDraft, ChoiceOwner } from '@/lib/builder/types';
 import { proficiencyBonus } from '@/lib/dnd';
 import { Accordion, BuilderCard, ListStatus, SearchBox, SourceBadge, TraitAccordion } from './BuilderBits';
@@ -29,6 +39,8 @@ interface Props {
   onChoice: (owner: 'class' | 'class2', traitId: string, values: string[]) => void;
   onLevel: (level: number) => void;
   onLevel2: (level: number) => void;
+  /** Toggle an expanded (Xanathar's Guide) feat for the character. */
+  onToggleFeat: (key: string) => void;
 }
 
 function range(from: number, to: number): number[] {
@@ -84,6 +96,8 @@ function ActiveClass({
 }) {
   const active = availableClassFeatures(klass, level, draft.choices, owner);
   const higher = higherClassFeatures(klass, level, draft.choices, owner);
+  // Expanded (Xanathar's Guide) subclass options only show while that source is on.
+  const expandedOn = expandedRulesEnabled(draft.settings, klass.ruleset);
   const summary = traitSummary(klass);
   const levels = range(1, Math.max(1, maxLevel));
 
@@ -174,7 +188,7 @@ function ActiveClass({
           return (
             <TraitAccordion
               key={`${owner}:${feature.id}`}
-              trait={feature}
+              trait={expandedOn ? feature : filterExpandedTrait(feature, draft.settings, klass.ruleset)}
               values={values}
               onChange={(next) => onChoice(owner, feature.id, next)}
               ownerLabel={`${owner}-${klass.slug}`}
@@ -230,6 +244,7 @@ export function StepClass({
   onChoice,
   onLevel,
   onLevel2,
+  onToggleFeat,
 }: Props) {
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
@@ -244,6 +259,9 @@ export function StepClass({
   const total = classTotalLevel(draft);
   const mainMax = 20 - (hasSecond ? draft.classLevel2 : 0);
   const secondMax = 20 - draft.classLevel;
+  // Feats follow the class's edition (second classes always share it).
+  const featRuleset = draft.classRuleset ?? draft.ruleset;
+  const feats = availableFeats(featRuleset, draft.settings);
 
   // Show the picker when no class is chosen, or when the player adds/changes a class by hand.
   const picking: 'main' | 'second' | null = !hasFirst ? 'main' : picker;
@@ -419,6 +437,46 @@ export function StepClass({
             <Plus className="h-4 w-4" aria-hidden="true" />
             Add a Second Class
           </button>
+        </BuilderCard>
+      ) : null}
+
+      {klass && feats.length > 0 ? (
+        <BuilderCard
+          title="Feats"
+          subtitle={`${featRuleset === '2014' ? '5e' : '5.5e'} Expanded Rules · Xanathar’s Guide to Everything. Take a feat only when the character meets its level and prerequisite.`}
+        >
+          <ul className="space-y-2">
+            {feats.map((feat) => {
+              const key = featKey(feat);
+              const checked = draft.feats.includes(key);
+              return (
+                <li
+                  key={key}
+                  className={`rounded-lg border px-3 py-2.5 ${checked ? 'border-crimson/40 bg-crimson-soft/40' : 'border-stone-200 bg-white'}`}
+                >
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      id={`builder-feat-${key}`}
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => onToggleFeat(key)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-crimson"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
+                        {feat.name}
+                        <span className="rounded-full border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-ink/55">
+                          {feat.category}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block text-[11px] font-semibold text-ink/50">Prerequisite: {feat.prerequisite}</span>
+                      <span className="mt-1 block text-[12.5px] leading-relaxed text-ink/70">{feat.description}</span>
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
         </BuilderCard>
       ) : null}
     </div>

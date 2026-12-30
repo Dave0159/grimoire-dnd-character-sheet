@@ -9,6 +9,7 @@
 import { attachClassSkills, fightingStyleTrait, multiTrait, singleTrait } from './helpers';
 import { FEATURES_2014 } from './features2014';
 import type { AbilityKey, ClassOption, Trait } from '../types';
+import { XGE_SUBCLASS_OPTIONS_2014 } from './xge2014';
 
 function k(
   slug: string,
@@ -198,9 +199,12 @@ const SUBCLASS_TRAIT_IDS = new Set([
   'primal-path', 'bard-college', 'divine-domain', 'druid-circle', 'martial-archetype', 'monastic-tradition',
   'sacred-oath', 'ranger-archetype', 'roguish-archetype', 'sorcerous-origin', 'otherworldly-patron', 'arcane-tradition',
 ]);
-for (const choices of Object.values(CHOICES_2014)) {
+for (const [slug, choices] of Object.entries(CHOICES_2014)) {
   for (const trait of choices) {
-    if (SUBCLASS_TRAIT_IDS.has(trait.id)) trait.subclassChoice = true;
+    if (!SUBCLASS_TRAIT_IDS.has(trait.id)) continue;
+    trait.subclassChoice = true;
+    // Expanded (Xanathar's Guide) options are marked `expanded`; the UI hides them until that source is on.
+    if (trait.choice) trait.choice.options = [...(trait.choice.options ?? []), ...(XGE_SUBCLASS_OPTIONS_2014[slug] ?? [])];
   }
 }
 

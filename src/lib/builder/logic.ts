@@ -19,6 +19,7 @@ import type {
   ClassOption,
   EquipmentItem,
   EquipmentItemGrant,
+  FeatOption,
   Ruleset,
   SkillKey,
   SpeciesOption,
@@ -36,6 +37,9 @@ import {
 } from '../dnd/catalogService';
 import { SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/subclasses2014';
 import { SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/subclasses2024';
+import { XGE_SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/xge2014';
+import { XGE_SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/xge2024';
+import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../../data/dnd/feats/xge';
 import { cryptoRandomInt } from '../dice';
 import {
   ABILITIES,
@@ -66,6 +70,7 @@ import {
   type BackgroundAsiMode,
   type BuilderDraft,
   type BuilderEquipmentState,
+  type BuilderSettings,
   type BuilderStepId,
   type ChoiceOwner,
   type DraftDetails,
@@ -108,6 +113,8 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     name: '',
     avatarBase64: null,
     ruleset,
+    settings: { expanded2024: false, expanded2014: false },
+    feats: [],
     speciesSlug: null,
     speciesRuleset: null,
     backgroundSlug: null,
@@ -211,6 +218,9 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   if (!isRecord(input)) return base;
   const draft: BuilderDraft = { ...base };
   draft.ruleset = input.ruleset === '2014' ? '2014' : '2024';
+  const settings = isRecord(input.settings) ? input.settings : {};
+  draft.settings = { expanded2024: settings.expanded2024 === true, expanded2014: settings.expanded2014 === true };
+  draft.feats = stringList(input.feats).filter((key) => /^(2014|2024):[a-z0-9-]+$/.test(key)).slice(0, 40);
   draft.step = clamp(intOr(input.step, 0), 0, BUILDER_STEPS.length - 1);
   draft.name = text(input.name).slice(0, 120);
   draft.avatarBase64 = typeof input.avatarBase64 === 'string' && input.avatarBase64.startsWith('data:image/') ? input.avatarBase64 : null;
@@ -424,7 +434,14 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
     const option = picker?.choice?.options?.find(
       (choice) => normLabel(choice.value) === normLabel(subclass) || normLabel(choice.label) === normLabel(subclass),
     );
-    if (picker && option) draft.choices[choiceKey(owner, picker.id)] = [option.value];
+    if (picker && option) {
+      draft.choices[choiceKey(owner, picker.id)] = [option.value];
+      // An expanded subclass from the sheet keeps its source enabled.
+      if (option.expanded) {
+        if (klass.ruleset === '2014') draft.settings.expanded2014 = true;
+        else draft.settings.expanded2024 = true;
+      }
+    }
   };
   const first = classParts[0];
   if (first) {
@@ -525,6 +542,20 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
     { klass: second?.klass ?? null, owner: 'class2' as const, level: draft.classLevel2 },
   ]) {
     if (entry.klass) fillPicks(entry.owner, entry.klass.features, entry.level);
+  }
+
+  // Keep Xanathar feats that already sit on the sheet and turn on their source.
+  // Feats are matched in the character's own edition (both editions share feat names).
+  const featEdition = draft.classRuleset ?? draft.ruleset;
+  const sheetFeats = new Set(
+    character.features.filter((feature) => feature.category === 'feat').map((feature) => normLabel(feature.name)),
+  );
+  for (const feat of featEdition === '2014' ? XGE_FEATS_2014 : XGE_FEATS_2024) {
+    if (!sheetFeats.has(normLabel(feat.name))) continue;
+    const key = featKey(feat);
+    if (!draft.feats.includes(key)) draft.feats.push(key);
+    if (featEdition === '2014') draft.settings.expanded2014 = true;
+    else draft.settings.expanded2024 = true;
   }
 
   return draft;
@@ -901,10 +932,58 @@ export function traitAtLevel(trait: Trait, level: number): Trait {
   };
 }
 
+function withExpandedSubclasses(
+  core: Record<string, Trait[]>,
+  expanded: Record<string, Trait[]>,
+): Record<string, Trait[]> {
+  const merged: Record<string, Trait[]> = {};
+  for (const key of new Set([...Object.keys(core), ...Object.keys(expanded)])) {
+    merged[key] = [...(core[key] ?? []), ...(expanded[key] ?? [])];
+  }
+  return merged;
+}
+
 const SUBCLASS_FEATURES: Record<Ruleset, Record<string, Trait[]>> = {
-  '2014': SUBCLASS_FEATURES_2014,
-  '2024': SUBCLASS_FEATURES_2024,
+  '2014': withExpandedSubclasses(SUBCLASS_FEATURES_2014, XGE_SUBCLASS_FEATURES_2014),
+  '2024': withExpandedSubclasses(SUBCLASS_FEATURES_2024, XGE_SUBCLASS_FEATURES_2024),
 };
+
+/** True when the Expanded Rules source (Xanathar's Guide) for this edition is on. */
+export function expandedRulesEnabled(settings: BuilderSettings | undefined, ruleset: Ruleset): boolean {
+  if (!settings) return false;
+  return ruleset === '2024' ? settings.expanded2024 : settings.expanded2014;
+}
+
+/** Expanded feats for an edition. Empty while that edition's Expanded Rules source is off. */
+export function availableFeats(ruleset: Ruleset, settings: BuilderSettings | undefined): FeatOption[] {
+  if (!expandedRulesEnabled(settings, ruleset)) return [];
+  return ruleset === '2024' ? XGE_FEATS_2024 : XGE_FEATS_2014;
+}
+
+/** Stable key used in BuilderDraft.feats. */
+export function featKey(feat: FeatOption): string {
+  return `${feat.ruleset}:${feat.id}`;
+}
+
+/** Resolve picked feat keys to their feat data (unknown keys are ignored). */
+export function selectedFeats(keys: string[] | undefined): FeatOption[] {
+  const wanted = new Set(keys ?? []);
+  return [...XGE_FEATS_2014, ...XGE_FEATS_2024].filter((feat) => wanted.has(featKey(feat)));
+}
+
+/** Drop expanded (Xanathar's Guide) options from a trait while its source is off. */
+export function filterExpandedTrait(
+  trait: Trait,
+  settings: BuilderSettings | undefined,
+  ruleset: Ruleset,
+): Trait {
+  if (!trait.choice?.options?.some((option) => option.expanded)) return trait;
+  if (expandedRulesEnabled(settings, ruleset)) return trait;
+  return {
+    ...trait,
+    choice: { ...trait.choice, options: trait.choice.options.filter((option) => !option.expanded) },
+  };
+}
 
 /** The subclass option value picked for a class, or null when none is picked yet. */
 export function chosenSubclass(
@@ -1511,6 +1590,19 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
         featureFromTrait(trait, entry.owner, draft, 'class', `${entry.klass.name} · Level ${trait.level ?? 1}`),
       );
     }
+  }
+  // Expanded feats picked in the builder (Xanathar's Guide to Everything).
+  for (const feat of selectedFeats(draft.feats)) {
+    if (!expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    features.push({
+      id: uid(),
+      name: feat.name,
+      category: 'feat',
+      source: feat.source,
+      description: feat.prerequisite ? `${feat.description}\n\nPrerequisite: ${feat.prerequisite}` : feat.description,
+      uses: null,
+      tags: [feat.category],
+    });
   }
 
   // --- Actions -------------------------------------------------------------

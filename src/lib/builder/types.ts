@@ -74,6 +74,12 @@ export interface BuilderEquipmentState {
   coins: Coins;
 }
 
+/** Expanded source toggles from the builder Settings panel (Xanathar's Guide to Everything). */
+export interface BuilderSettings {
+  expanded2024: boolean;
+  expanded2014: boolean;
+}
+
 export interface BuilderDraft {
   version: 1;
   /** Index of the step the player is on (0-5). */
@@ -82,6 +88,10 @@ export interface BuilderDraft {
   avatarBase64: string | null;
   /** Main ruleset of the character (last picked class/species/background). */
   ruleset: Ruleset;
+  /** Expanded-rules sources enabled in Settings; gates Xanathar subclasses and feats. */
+  settings: BuilderSettings;
+  /** Picked expanded feats, keyed `${ruleset}:${featId}`. */
+  feats: string[];
   speciesSlug: string | null;
   /** Edition of each pick, so 2014 and 2024 entries can be mixed without clearing the others. */
   speciesRuleset: Ruleset | null;

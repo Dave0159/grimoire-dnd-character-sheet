@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronLeft, ChevronRight, Dices, Loader2, Plus } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Dices, Loader2, Plus, Settings2 } from 'lucide-react';
 import { Portrait } from '@/components/Portrait';
 import { PortraitCropModal } from '@/components/PortraitCropModal';
 import { PrintSheet } from '@/components/sheet/PrintSheet';
@@ -19,6 +19,7 @@ import {
   classTotalLevel,
   draftFromCharacter,
   draftIssues,
+  expandedRulesEnabled,
   loadDraftCatalog,
   recommendedEquipmentCoins,
   stepComplete,
@@ -28,6 +29,7 @@ import {
 import {
   BUILDER_STEPS,
   type BuilderDraft,
+  type BuilderSettings,
   type BuilderStepId,
   type ChoiceOwner,
   type ClassPackChoice,
@@ -40,6 +42,7 @@ import { StepClass } from './builder/StepClass';
 import { StepEquipment } from './builder/StepEquipment';
 import { StepNext } from './builder/StepNext';
 import { StepSpecies } from './builder/StepSpecies';
+import { BuilderSettingsModal } from './builder/SettingsModal';
 import { EMPTY_CATALOG } from '@/lib/builder/logic';
 
 type Owner = ChoiceOwner;
@@ -70,6 +73,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   const [levelUpFocus, setLevelUpFocus] = useState(false);
   const [portraitFile, setPortraitFile] = useState<File | null>(null);
   const [portraitBusy, setPortraitBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
 
   const characterRef = useRef<Character | null>(null);
@@ -304,6 +308,33 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
       const classLevel = Math.min(previous.classLevel, 19);
       const classLevel2 = Math.max(1, Math.min(1, 20 - classLevel));
       return { ...previous, classLevel, classSlug2: klass.slug, classLevel2, choices };
+    });
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Settings and expanded feats (Xanathar's Guide to Everything)           */
+  /* ---------------------------------------------------------------------- */
+
+  function updateSettings(partial: Partial<BuilderSettings>) {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const settings: BuilderSettings = { ...previous.settings, ...partial };
+      // A source that is turned off drops its picked feats. A picked subclass stays.
+      const feats = previous.feats.filter((key) => {
+        const ruleset = key.startsWith('2014:') ? '2014' : '2024';
+        return expandedRulesEnabled(settings, ruleset);
+      });
+      return { ...previous, settings, feats };
+    });
+  }
+
+  function toggleFeat(key: string) {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const feats = previous.feats.includes(key)
+        ? previous.feats.filter((entry) => entry !== key)
+        : [...previous.feats, key];
+      return { ...previous, feats };
     });
   }
 
@@ -545,6 +576,15 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
                 </span>
                 <button
                   type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="btn btn-dark min-h-8 px-2.5 text-[10px]"
+                  title="Character Preferences: choose which sources the builder may use"
+                >
+                  <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Settings
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleFinish()}
                   disabled={finishing}
                   className="btn btn-dark min-h-8 px-2.5 text-[10px]"
@@ -705,6 +745,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onChoice={(owner, traitId, values) => setChoice(owner, traitId, values)}
               onLevel={setClassLevel}
               onLevel2={setSecondClassLevel}
+              onToggleFeat={toggleFeat}
             />
           ) : null}
           {stepIndex === 3 ? (
@@ -765,6 +806,10 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
 
       {/* Hidden on screen; @media print shows only this sheet for Export to PDF. */}
       <PrintSheet character={preview} />
+
+      {settingsOpen ? (
+        <BuilderSettingsModal settings={draft.settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />
+      ) : null}
 
       {portraitFile ? (
         <PortraitCropModal file={portraitFile} onCancel={() => setPortraitFile(null)} onApply={handlePortraitApply} />

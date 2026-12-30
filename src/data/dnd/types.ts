@@ -24,6 +24,8 @@ export interface ChoiceOption {
   speed?: number;
   /** Darkvision override granted by this option (2014 subraces). */
   darkvision?: number;
+  /** True for expanded-rules content (Xanathar's Guide); shown only when that source is on. */
+  expanded?: boolean;
 }
 
 /**
@@ -72,6 +74,21 @@ export interface Trait {
   subclassChoice?: boolean;
   /** Resolved limited-use tracker (set by availableClassFeatures when scaling applies). */
   uses?: { max: number; used: number; recharge: 'short' | 'long' } | null;
+}
+
+/** A selectable feat from an expanded source (Xanathar's Guide to Everything). */
+export interface FeatOption {
+  id: string;
+  name: string;
+  ruleset: Ruleset;
+  /** Short source label shown on cards, e.g. "XGE 2024". */
+  source: string;
+  /** "General" (2024) or "Racial" (2014). */
+  category: string;
+  prerequisite: string;
+  description: string;
+  /** Abilities this feat can increase by 1. Empty when the feat has no increase. */
+  abilityOptions?: AbilityKey[];
 }
 
 export interface SpeciesOption {

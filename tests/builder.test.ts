@@ -16,9 +16,11 @@ import { CLASSES_2014 } from '../src/data/dnd/classes/phb2014';
 import { BACKGROUNDS_2024, customBackground } from '../src/data/dnd/backgrounds/phb2024';
 import { BACKGROUNDS_2014 } from '../src/data/dnd/backgrounds/phb2014';
 import { SPECIES_2024 } from '../src/data/dnd/species/phb2024';
+import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../src/data/dnd/feats/xge';
 import {
   abilityBreakdown,
   availableClassFeatures,
+  availableFeats,
   backgroundAbilityBonuses,
   backgroundTraits,
   blankDraft,
@@ -28,6 +30,9 @@ import {
   draftFromCharacter,
   draftInventoryItems,
   draftIssues,
+  expandedRulesEnabled,
+  featKey,
+  filterExpandedTrait,
   firstIncompleteStep,
   isDraftComplete,
   loadDraftCatalog,
@@ -36,6 +41,7 @@ import {
   pointBuyRemaining,
   recommendedEquipmentCoins,
   roll4d6DropLowest,
+  selectedFeats,
   speciesAbilityBonuses,
   usesFromText,
 } from '../src/lib/builder/logic';
@@ -971,7 +977,10 @@ test('2024 subclasses: the pick adds concrete subclass features and drops the pl
   const picker = fighter.features.find((trait) => trait.id === 'subclass')!;
   assert.equal(picker.subclassChoice, true);
   assert.equal(picker.level, 3);
-  assert.deepEqual(picker.choice?.options?.map((option) => option.value), ['Battle Master', 'Champion', 'Eldritch Knight', 'Psi Warrior']);
+  assert.deepEqual(
+    picker.choice?.options?.filter((option) => !option.expanded).map((option) => option.value),
+    ['Battle Master', 'Champion', 'Eldritch Knight', 'Psi Warrior'],
+  );
   for (const klass of CLASSES_2024) {
     const id = klass.slug;
     const option = klass.features.find((trait) => trait.id === 'subclass')!.choice!.options![0].value;
@@ -1023,4 +1032,121 @@ test('mixed-edition picks keep their own ruleset and are looked up with it', asy
   assert.equal(catalog.klass?.ruleset, '2024');
   assert.equal(catalog.klass2, null);
   assert.equal(normalizeDraft({ speciesRuleset: 'nope', backgroundRuleset: 7 }).speciesRuleset, null);
+});
+
+test('Xanathar 2024 subclasses: options are marked expanded and their features load', () => {
+  const fighter = CLASSES_2024.find((klass) => klass.slug === 'fighter')!;
+  const picker = fighter.features.find((trait) => trait.id === 'subclass')!;
+  assert.deepEqual(
+    picker.choice!.options!.filter((option) => option.expanded).map((option) => option.value),
+    ['Arcane Archer', 'Cavalier', 'Samurai'],
+  );
+  const arcane = availableClassFeatures(fighter, 7, { 'class:subclass': ['Arcane Archer'] });
+  assert.ok(arcane.some((trait) => trait.name === 'Arcane Archer Lore'));
+  assert.ok(arcane.some((trait) => trait.name === 'Arcane Shot'));
+  assert.ok(arcane.some((trait) => trait.name === 'Magic Arrow & Curving Shot'));
+  assert.equal(arcane.some((trait) => trait.id === 'subclass-feature-7'), false, 'no placeholder at level 7');
+
+  let expandedCount = 0;
+  for (const klass of CLASSES_2024) {
+    const klassPicker = klass.features.find((trait) => trait.id === 'subclass')!;
+    const options = klassPicker.choice!.options!;
+    const core = new Set(options.filter((option) => !option.expanded).map((option) => option.value));
+    for (const option of options.filter((entry) => entry.expanded)) {
+      expandedCount += 1;
+      assert.equal(core.has(option.value), false, `${klass.slug} does not repeat ${option.value}`);
+      assert.ok(
+        availableClassFeatures(klass, 20, { 'class:subclass': [option.value] }).some((trait) => trait.subclass === option.value),
+        `${klass.slug} ${option.value} has features`,
+      );
+    }
+  }
+  assert.equal(expandedCount, 27, 'Xanathar adds 27 subclasses beyond the 48 PHB 2024 subclasses');
+});
+
+test('Xanathar 2014 subclasses: all 31 load with their own levels', () => {
+  let expandedCount = 0;
+  for (const klass of CLASSES_2014) {
+    const picker = klass.features.find((trait) => trait.subclassChoice)!;
+    for (const option of picker.choice?.options?.filter((entry) => entry.expanded) ?? []) {
+      expandedCount += 1;
+      assert.ok(
+        availableClassFeatures(klass, 20, { [`class:${picker.id}`]: [option.value] }).some((trait) => trait.subclass === option.value),
+        `${klass.slug} ${option.value} has features`,
+      );
+    }
+  }
+  assert.equal(expandedCount, 31);
+  const cleric = CLASSES_2014.find((klass) => klass.slug === 'cleric')!;
+  const forge = availableClassFeatures(cleric, 17, { 'class:divine-domain': ['Forge'] });
+  assert.ok(forge.some((trait) => trait.name === 'Blessing of the Forge' && trait.level === 1));
+  assert.ok(forge.some((trait) => trait.name === 'Saint of Forge and Fire'));
+  assert.equal(forge.some((trait) => trait.subclass === 'Light'), false);
+  const wizard = CLASSES_2014.find((klass) => klass.slug === 'wizard')!;
+  const war = availableClassFeatures(wizard, 14, { 'class:arcane-tradition': ['War Magic'] });
+  assert.ok(war.some((trait) => trait.name === 'Arcane Deflection' && trait.level === 2));
+  assert.ok(war.some((trait) => trait.name === 'Deflecting Shroud'));
+  assert.equal(war.some((trait) => trait.id === 'subclass-feature-14'), false);
+});
+
+test('expanded rules setting gates Xanathar options and feats', () => {
+  const off = blankDraft('2024');
+  assert.equal(expandedRulesEnabled(off.settings, '2024'), false);
+  assert.deepEqual(availableFeats('2024', off.settings), []);
+  assert.deepEqual(availableFeats('2014', { expanded2024: true, expanded2014: false }), []);
+  off.settings.expanded2024 = true;
+  assert.equal(availableFeats('2024', off.settings).length, 15);
+  assert.equal(availableFeats('2014', off.settings).length, 0);
+  assert.equal(XGE_FEATS_2024.length, 15);
+  assert.equal(XGE_FEATS_2014.length, 15);
+  assert.ok(XGE_FEATS_2024.every((feat) => /level 4\+/i.test(feat.prerequisite)));
+  // Subclass options are filtered in the UI while the source is off, and kept when on.
+  const fighter = CLASSES_2024.find((klass) => klass.slug === 'fighter')!;
+  const picker = fighter.features.find((trait) => trait.id === 'subclass')!;
+  const hidden = filterExpandedTrait(picker, { expanded2024: false, expanded2014: false }, '2024');
+  assert.deepEqual(
+    hidden.choice!.options!.map((option) => option.value),
+    ['Battle Master', 'Champion', 'Eldritch Knight', 'Psi Warrior'],
+  );
+  const shown = filterExpandedTrait(picker, { expanded2024: true, expanded2014: false }, '2024');
+  assert.equal(shown.choice!.options!.some((option) => option.value === 'Samurai'), true);
+  // normalizeDraft keeps the settings and valid feat keys, and defaults them safely.
+  const normalized = normalizeDraft({ settings: { expanded2014: true, expanded2024: 'yes' }, feats: ['2014:prodigy', 'bad', '2024:dragon-fear'] });
+  assert.deepEqual(normalized.settings, { expanded2024: false, expanded2014: true });
+  assert.deepEqual(normalized.feats, ['2014:prodigy', '2024:dragon-fear']);
+  assert.deepEqual(normalizeDraft({}).settings, { expanded2024: false, expanded2014: false });
+});
+
+test('picked Xanathar feats reach the sheet and round-trip through draftFromCharacter', async () => {
+  const draft = completeDwarfFighter2024();
+  draft.settings.expanded2024 = true;
+  draft.feats = ['2024:squat-nimbleness', '2024:bountiful-luck'];
+  const catalog = await loadDraftCatalog(draft);
+  const sheet = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  const feat = sheet.features.find((feature) => feature.name === 'Squat Nimbleness');
+  assert.ok(feat);
+  assert.equal(feat.category, 'feat');
+  assert.equal(feat.source, 'XGE 2024');
+  assert.match(feat.description, /Prerequisite: Level 4\+, Dwarf or Small Species/);
+  assert.ok(sheet.features.some((feature) => feature.name === 'Bountiful Luck'));
+  // Turning the source off removes them from the built sheet.
+  const off = buildCharacterFromDraft(blankCharacter(), { ...draft, settings: { expanded2024: false, expanded2014: false } }, catalog, NOW);
+  assert.equal(off.features.some((feature) => feature.name === 'Squat Nimbleness'), false);
+
+  // A sheet without builder_state keeps its XGE subclass and feat and turns the source on.
+  const imported = blankCharacter();
+  imported.name = 'Xanathar Hero';
+  imported.species = 'Hill Dwarf';
+  imported.class_line = 'Fighter 7 (Arcane Archer)';
+  imported.background.background = 'Soldier';
+  imported.ruleset = '2014';
+  imported.features = [
+    { id: 'f1', name: 'Dwarven Fortitude', category: 'feat', source: 'XGE 2014', description: 'Imported feat.', tags: [] },
+  ];
+  const importedDraft = await draftFromCharacter(imported);
+  assert.equal(importedDraft.settings.expanded2014, true);
+  assert.equal(importedDraft.settings.expanded2024, false);
+  assert.deepEqual(importedDraft.choices['class:martial-archetype'], ['Arcane Archer']);
+  assert.deepEqual(importedDraft.feats, ['2014:dwarven-fortitude']);
+  assert.deepEqual(selectedFeats(importedDraft.feats).map(featKey), ['2014:dwarven-fortitude']);
 });

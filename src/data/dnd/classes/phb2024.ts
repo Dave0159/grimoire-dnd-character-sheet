@@ -8,7 +8,8 @@
 import { attachClassSkills, fightingStyleTrait, masteryTrait, multiTrait, singleTrait } from './helpers';
 import { FEATURES_2024_A } from './features2024a';
 import { FEATURES_2024_B } from './features2024b';
-import type { AbilityKey, ClassOption, Trait } from '../types';
+import type { AbilityKey, ChoiceOption, ClassOption, Trait } from '../types';
+import { XGE_SUBCLASS_OPTIONS_2024 } from './xge2024';
 
 const FEATURES_2024: Record<string, Trait[]> = { ...FEATURES_2024_A, ...FEATURES_2024_B };
 
@@ -173,7 +174,11 @@ const CLASS_NAMES_2024: Record<string, string> = {
 };
 
 function subclassTrait(slug: string): Trait {
-  const options = (SUBCLASS_OPTIONS_2024[slug] ?? []).map((option) => ({ ...option, label: option.value }));
+  // Expanded (Xanathar's Guide) options are marked `expanded`; the UI hides them until that source is on.
+  const options: ChoiceOption[] = [
+    ...(SUBCLASS_OPTIONS_2024[slug] ?? []).map((option) => ({ ...option, label: option.value })),
+    ...(XGE_SUBCLASS_OPTIONS_2024[slug] ?? []),
+  ];
   return singleTrait(
     'subclass',
     `${CLASS_NAMES_2024[slug] ?? 'Class'} Subclass`,
