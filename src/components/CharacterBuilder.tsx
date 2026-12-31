@@ -330,18 +330,6 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
     });
   }
 
-  function toggleFeat(key: string) {
-    setDraft((previous) => {
-      if (!previous) return previous;
-      const checked = previous.feats.includes(key);
-      const feats = checked ? previous.feats.filter((entry) => entry !== key) : [...previous.feats, key];
-      // Removing a feat also clears its ability score increase picks.
-      const choices = { ...previous.choices };
-      if (checked) delete choices[`feat:${key}`];
-      return { ...previous, feats, choices };
-    });
-  }
-
   function clearSecondClass() {
     setDraft((previous) =>
       previous
@@ -749,7 +737,6 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onChoice={(owner, traitId, values) => setChoice(owner, traitId, values)}
               onLevel={setClassLevel}
               onLevel2={setSecondClassLevel}
-              onToggleFeat={toggleFeat}
               onFeatChoice={(key, values) => setChoice('feat', key, values)}
             />
           ) : null}

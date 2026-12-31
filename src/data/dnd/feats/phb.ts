@@ -1267,6 +1267,21 @@ export const PHB_FEATS_2014: FeatOption[] = [
   },
 ];
 
+/** The 2014 Ability Score Improvement class feature: +2 one ability, or +1 to two abilities. */
+export const ASI_2014_FEAT: FeatOption = {
+  id: 'ability-score-improvement',
+  name: 'Ability Score Improvement',
+  ruleset: '2014',
+  source: 'PHB 2014',
+  category: 'Class Feature',
+  prerequisite: 'Level 4+',
+  abilityOptions: ALL,
+  abilityPicks: 2,
+  abilityRepeat: true,
+  description:
+    'Increase one ability score of your choice by 2, or increase two ability scores of your choice by 1, to a maximum of 20. Pick the same ability twice for +2, or two different abilities for +1/+1.',
+};
+
 /** All core PHB feats by edition. */
 export const PHB_FEATS: Record<'2014' | '2024', FeatOption[]> = {
   '2014': PHB_FEATS_2014,

@@ -24,7 +24,7 @@ function asi(level: number): Trait {
   return feature(
     `ability-score-improvement-${level}`,
     'Ability Score Improvement',
-    'Increase one ability score by 2, or two ability scores by 1 (maximum 20). Apply the increase in the Abilities step (Other Modifier or Override Score).',
+    'Increase one ability score by 2, or two ability scores by 1 (maximum 20). Choose Ability Score Improvement or another feat you qualify for below; the increase is added automatically.',
     level,
   );
 }

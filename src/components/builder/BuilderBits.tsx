@@ -3,7 +3,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Loader2, Search } from 'lucide-react';
 import type { Trait, TraitChoice } from '@/data/dnd/types';
-import { availableChoiceOptions, choiceIsComplete, choiceRequiredCount, setChoiceSlot } from '@/lib/builder/logic';
+import { ABILITY_LABELS, ABILITY_SHORT } from '@/data/dnd/options';
+import {
+  availableChoiceOptions,
+  choiceIsComplete,
+  choiceRequiredCount,
+  featAbilityPicks,
+  featByKey,
+  setChoiceSlot,
+} from '@/lib/builder/logic';
 
 /** Round blue "!" badge used on every card or step that still needs a manual pick. */
 export function AttentionBadge({ label }: { label?: string }) {
@@ -155,6 +163,8 @@ export function TraitAccordion({
   trait,
   values,
   onChange,
+  featAbilities = [],
+  onFeatAbilitiesChange,
   defaultOpen = false,
   readOnly = false,
   ownerLabel,
@@ -162,6 +172,9 @@ export function TraitAccordion({
   trait: Trait;
   values: string[];
   onChange: (next: string[]) => void;
+  /** Ability score increase picks of the feat chosen in an ASI feat menu. */
+  featAbilities?: string[];
+  onFeatAbilitiesChange?: (next: string[]) => void;
   defaultOpen?: boolean;
   readOnly?: boolean;
   ownerLabel?: string;
@@ -169,8 +182,15 @@ export function TraitAccordion({
   const choice = trait.choice;
   const complete = choiceIsComplete(choice, values);
   const attention = !readOnly && !!choice?.required && !complete;
+  // Ability Score Improvement features carry a feat menu (choice id "asi-feat").
+  const isAsiFeat = choice?.id === 'asi-feat';
+  const pickedFeat = isAsiFeat ? featByKey(values[0]) : null;
+  const featPicks = pickedFeat ? featAbilityPicks(pickedFeat) : 0;
+  const abilitySlots = Array.from({ length: featPicks }, (_, index) => featAbilities[index] ?? '');
   const meta = choice
-    ? `${choiceCountLabel(choice)}${choice.required ? '' : ' · optional'}`
+    ? isAsiFeat
+      ? `${pickedFeat ? pickedFeat.name : 'Choose a feat'} · optional`
+      : `${choiceCountLabel(choice)}${choice.required ? '' : ' · optional'}`
     : 'Automatic';
 
   return (
@@ -179,6 +199,56 @@ export function TraitAccordion({
       {choice && !readOnly ? (
         <div className="mt-3">
           <ChoiceFields choice={choice} values={values} onChange={onChange} labelPrefix={`${ownerLabel ?? 'trait'}-${trait.id}`} />
+          {pickedFeat ? (
+            <div className="mt-3 rounded-lg border border-crimson/15 bg-crimson-soft/25 px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-ink/60">
+                {pickedFeat.category}
+                {pickedFeat.prerequisite && !/^none$/i.test(pickedFeat.prerequisite)
+                  ? ` · Prerequisite: ${pickedFeat.prerequisite}`
+                  : ''}
+              </p>
+              <p className="mt-1 whitespace-pre-line text-[12.5px] leading-relaxed text-ink/75">{pickedFeat.description}</p>
+              {featPicks > 0 ? (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {abilitySlots.map((value, slotIndex) => {
+                    const id = `${ownerLabel ?? 'asi'}-feat-ability-${slotIndex}`;
+                    const taken = pickedFeat.abilityRepeat
+                      ? []
+                      : abilitySlots.filter((entry, index) => index !== slotIndex && entry);
+                    return (
+                      <label key={id} htmlFor={id} className="block">
+                        <span className="sheet-label mb-1 block">
+                          {featPicks > 1 ? `Ability Score Increase ${slotIndex + 1} (+1)` : 'Ability Score Increase (+1)'}
+                        </span>
+                        <select
+                          id={id}
+                          value={value}
+                          onChange={(event) =>
+                            onFeatAbilitiesChange?.(
+                              abilitySlots.map((entry, index) => (index === slotIndex ? event.target.value : entry)),
+                            )
+                          }
+                          className="field min-h-9 text-sm"
+                        >
+                          <option value="">— Choose —</option>
+                          {(pickedFeat.abilityOptions ?? []).map((ability) => (
+                            <option key={ability} value={ability} disabled={taken.includes(ability)}>
+                              {ABILITY_SHORT[ability]} — {ABILITY_LABELS[ability]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                  {featPicks > 1 ? (
+                    <p className="text-[11px] leading-relaxed text-ink/50 sm:col-span-2">
+                      Pick the same ability twice for +2, or two different abilities for +1/+1.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </Accordion>

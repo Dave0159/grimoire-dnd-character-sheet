@@ -40,7 +40,7 @@ import { SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/subclasses2024';
 import { XGE_SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/xge2014';
 import { XGE_SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/xge2024';
 import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../../data/dnd/feats/xge';
-import { PHB_FEATS, PHB_FEATS_2014, PHB_FEATS_2024 } from '../../data/dnd/feats/phb';
+import { ASI_2014_FEAT, PHB_FEATS, PHB_FEATS_2014, PHB_FEATS_2024 } from '../../data/dnd/feats/phb';
 import { cryptoRandomInt } from '../dice';
 import {
   ABILITIES,
@@ -817,21 +817,45 @@ export function featAbilityPicks(feat: FeatOption): number {
   return feat.abilityPicks ?? 1;
 }
 
-/** Ability score increases granted by the selected feats (PHB core + enabled expanded feats). */
+/** One feat slot: add the picked +1 abilities of `feat` read from `choices[choicesKey]`. */
+function addFeatBonuses(
+  bonus: Partial<Record<AbilityKey, number>>,
+  feat: FeatOption,
+  values: string[],
+): void {
+  const picks = featAbilityPicks(feat);
+  if (picks === 0) return;
+  for (let index = 0; index < picks; index += 1) {
+    const ability = values[index];
+    if (!ability || !feat.abilityOptions?.includes(ability as AbilityKey)) continue;
+    bonus[ability as AbilityKey] = (bonus[ability as AbilityKey] ?? 0) + 1;
+  }
+}
+
+/** True when a choices key belongs to an Ability Score Improvement class feature choice. */
+function isAsiChoiceKey(key: string): boolean {
+  return /^(class|class2):ability-score-improvement-/.test(key);
+}
+
+/**
+ * Ability score increases granted by feats: the feat picked in each Ability Score
+ * Improvement feature (key `class:ability-score-improvement-N`) and any extra feat keys
+ * stored in draft.feats. Expanded feats only count while their source is on.
+ */
 export function featAbilityBonuses(
   draft: Pick<BuilderDraft, 'feats' | 'choices' | 'settings'>,
 ): Partial<Record<AbilityKey, number>> {
   const bonus: Partial<Record<AbilityKey, number>> = {};
   for (const feat of selectedFeats(draft.feats)) {
     if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
-    const picks = featAbilityPicks(feat);
-    if (picks === 0) continue;
-    const values = draft.choices[`feat:${featKey(feat)}`] ?? [];
-    for (let index = 0; index < picks; index += 1) {
-      const ability = values[index];
-      if (!ability || !feat.abilityOptions?.includes(ability as AbilityKey)) continue;
-      bonus[ability as AbilityKey] = (bonus[ability as AbilityKey] ?? 0) + 1;
-    }
+    addFeatBonuses(bonus, feat, draft.choices[`feat:${featKey(feat)}`] ?? []);
+  }
+  for (const [key, values] of Object.entries(draft.choices)) {
+    if (!isAsiChoiceKey(key)) continue;
+    const feat = featByKey(values[0]);
+    if (!feat) continue;
+    if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    addFeatBonuses(bonus, feat, draft.choices[`feat:${key}`] ?? []);
   }
   return bonus;
 }
@@ -1055,12 +1079,33 @@ export function isCoreFeat(key: string): boolean {
   return [...PHB_FEATS_2014, ...PHB_FEATS_2024].some((feat) => featKey(feat) === key);
 }
 
+/** Every feat the builder can resolve: PHB 2014/2024, the 2014 Ability Score Improvement, Xanathar's Guide. */
+export function allFeatOptions(): FeatOption[] {
+  return [ASI_2014_FEAT, ...PHB_FEATS_2014, ...PHB_FEATS_2024, ...XGE_FEATS_2014, ...XGE_FEATS_2024];
+}
+
+/** Resolve one feat key (e.g. "2024:actor") to its feat data, or null when unknown. */
+export function featByKey(key: string | undefined): FeatOption | null {
+  if (!key) return null;
+  return allFeatOptions().find((feat) => featKey(feat) === key) ?? null;
+}
+
+/**
+ * Feats offered by the Ability Score Improvement feature menu: the edition's PHB feats,
+ * Xanathar's Guide feats (hidden while Expanded Rules is off), and for 2014 the direct
+ * Ability Score Improvement (+2 or +1/+1). Fighting Style feats are not ASI picks.
+ */
+export function asiFeatOptions(ruleset: Ruleset): FeatOption[] {
+  const core = [...(ruleset === '2014' ? [ASI_2014_FEAT] : []), ...PHB_FEATS[ruleset]].filter(
+    (feat) => feat.category !== 'Fighting Style',
+  );
+  return [...core, ...(ruleset === '2014' ? XGE_FEATS_2014 : XGE_FEATS_2024).filter((feat) => feat.category !== 'Fighting Style')];
+}
+
 /** Resolve picked feat keys to their feat data (unknown keys are ignored). */
 export function selectedFeats(keys: string[] | undefined): FeatOption[] {
   const wanted = new Set(keys ?? []);
-  return [...PHB_FEATS_2014, ...PHB_FEATS_2024, ...XGE_FEATS_2014, ...XGE_FEATS_2024].filter((feat) =>
-    wanted.has(featKey(feat)),
-  );
+  return allFeatOptions().filter((feat) => wanted.has(featKey(feat)));
 }
 
 /** Drop expanded (Xanathar's Guide) options from a trait while its source is off. */
@@ -1105,6 +1150,35 @@ export function subclassFeaturesFor(
  * Every feature of a class, including the chosen subclass's features. Generic placeholder
  * features ("Subclass Feature") are dropped at levels where the chosen subclass has real features.
  */
+/**
+ * Turn an Ability Score Improvement class feature into a feat menu: the player picks the
+ * Ability Score Improvement feat (or another feat they qualify for), or the direct 2014
+ * Ability Score Improvement (+2 or +1/+1). Fighting Style feats are not offered.
+ */
+function withAsiFeatChoice(trait: Trait, klass: ClassOption): Trait {
+  if (!trait.id.startsWith('ability-score-improvement-') || trait.choice) return trait;
+  const options = asiFeatOptions(klass.ruleset).map((feat) => ({
+    value: featKey(feat),
+    label: `${feat.name} · ${feat.category}`,
+    description: feat.prerequisite && !/^none$/i.test(feat.prerequisite) ? `Prerequisite: ${feat.prerequisite}` : undefined,
+    ...(feat.expanded ? { expanded: true } : {}),
+  }));
+  return {
+    ...trait,
+    choice: {
+      id: 'asi-feat',
+      label: klass.ruleset === '2014' ? 'Ability Score Improvement or Feat' : 'Feat',
+      kind: 'single',
+      required: false,
+      options,
+      help:
+        klass.ruleset === '2014'
+          ? 'Pick Ability Score Improvement (+2 one ability or +1/+1) or another feat you qualify for. Leave it empty to decide later.'
+          : 'Pick the Ability Score Improvement feat or another feat you qualify for. Leave it empty to decide later.',
+    },
+  };
+}
+
 export function classFeaturesFor(
   klass: ClassOption | null,
   choices?: BuilderDraft['choices'],
@@ -1119,7 +1193,7 @@ export function classFeaturesFor(
   return [...base, ...extra]
     .map((trait, index) => ({ trait, index }))
     .sort((a, b) => (a.trait.level ?? 1) - (b.trait.level ?? 1) || a.index - b.index)
-    .map((entry) => entry.trait);
+    .map((entry) => withAsiFeatChoice(entry.trait, klass));
 }
 
 /** Class features available at or below the chosen level, scaled to that level. */
@@ -1455,18 +1529,38 @@ function joinParts(values: (string | undefined | null)[], separator = ', '): str
 }
 
 /** Short text for the ability picks of a feat, e.g. "STR +2" or "STR +1, CON +1". */
-function featIncreaseSummary(feat: FeatOption, draft: Pick<BuilderDraft, 'choices'>): string {
+function featIncreaseSummary(feat: FeatOption, values: string[]): string {
   const picks = featAbilityPicks(feat);
   if (picks === 0) return '';
-  const values = (draft.choices[`feat:${featKey(feat)}`] ?? []).slice(0, picks);
   const counts = new Map<AbilityKey, number>();
-  for (const value of values) {
+  for (const value of values.slice(0, picks)) {
     if (!value || !feat.abilityOptions?.includes(value as AbilityKey)) continue;
     counts.set(value as AbilityKey, (counts.get(value as AbilityKey) ?? 0) + 1);
   }
   if (counts.size === 0) return '';
   const parts = [...counts.entries()].map(([key, count]) => `${key.toUpperCase()} +${count}`);
   return `\n\nAbility Score Increase: ${parts.join(', ')}.`;
+}
+
+/** Add the feature card for a feat picked at an Ability Score Improvement level. */
+function pushAsiFeatFeatures(features: Feature[], draft: BuilderDraft): void {
+  for (const [key, picked] of Object.entries(draft.choices)) {
+    if (!isAsiChoiceKey(key)) continue;
+    const feat = featByKey(picked[0]);
+    if (!feat) continue;
+    if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    const abilities = draft.choices[`feat:${key}`] ?? [];
+    const prerequisite = feat.prerequisite && !/^none$/i.test(feat.prerequisite) ? `\n\nPrerequisite: ${feat.prerequisite}` : '';
+    features.push({
+      id: uid(),
+      name: feat.name,
+      category: 'feat',
+      source: feat.source,
+      description: `${feat.description}${featIncreaseSummary(feat, abilities)}${prerequisite}`,
+      uses: null,
+      tags: [feat.category],
+    });
+  }
 }
 
 /**
@@ -1701,16 +1795,19 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
       );
     }
   }
-  // Feats picked in the builder: PHB core feats, plus Xanathar's Guide feats while that source is on.
+  // Feats picked in the Ability Score Improvement class features (one per ASI level).
+  pushAsiFeatFeatures(features, draft);
+  // Extra feat keys stored in draft.feats (older drafts and Xanathar's Guide picks).
   for (const feat of selectedFeats(draft.feats)) {
     if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
     const prerequisite = feat.prerequisite && !/^none$/i.test(feat.prerequisite) ? `\n\nPrerequisite: ${feat.prerequisite}` : '';
+    const abilities = draft.choices[`feat:${featKey(feat)}`] ?? [];
     features.push({
       id: uid(),
       name: feat.name,
       category: 'feat',
       source: feat.source,
-      description: `${feat.description}${featIncreaseSummary(feat, draft)}${prerequisite}`,
+      description: `${feat.description}${featIncreaseSummary(feat, abilities)}${prerequisite}`,
       uses: null,
       tags: [feat.category],
     });

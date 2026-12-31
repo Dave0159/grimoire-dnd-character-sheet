@@ -1178,3 +1178,38 @@ test('PHB feats: Ability Score Improvement applies its ability picks to the tota
   assert.match(feat.description, /Ability Score Increase: STR \+2/);
   assert.ok(PHB_FEATS_2014.some((entry) => entry.name === 'Resilient'));
 });
+
+test('Ability Score Improvement feature offers a feat menu and applies the choice', async () => {
+  const draft = completeDwarfFighter2024();
+  draft.classLevel = 4;
+  const fighter = CLASSES_2024.find((klass) => klass.slug === 'fighter')!;
+  const features = availableClassFeatures(fighter, 4, draft.choices, 'class');
+  const asi = features.find((trait) => trait.id === 'ability-score-improvement-4');
+  assert.ok(asi);
+  assert.equal(asi.choice?.id, 'asi-feat');
+  assert.ok(asi.choice?.options?.some((option) => option.value === '2024:ability-score-improvement'));
+  assert.ok(asi.choice?.options?.some((option) => option.value === '2024:actor'));
+  assert.equal(asi.choice?.options?.some((option) => option.value === '2024:defense'), false, 'fighting styles are not ASI picks');
+
+  draft.choices['class:ability-score-improvement-4'] = ['2024:ability-score-improvement'];
+  draft.choices['feat:class:ability-score-improvement-4'] = ['str', 'con'];
+  const catalog = await loadDraftCatalog(draft);
+  const rows = abilityBreakdown(draft, catalog.species, catalog.background);
+  // STR 15 + Soldier +2 + feat +1 = 18; CON 14 + Soldier +1 + feat +1 = 16.
+  assert.equal(rows.str.feat, 1);
+  assert.equal(rows.con.feat, 1);
+  assert.equal(rows.str.total, 18);
+  assert.equal(rows.con.total, 16);
+  const sheet = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  const feat = sheet.features.find(
+    (feature) => feature.name === 'Ability Score Improvement' && feature.source === 'PHB 2024',
+  );
+  assert.ok(feat);
+  assert.equal(feat.category, 'feat');
+  assert.match(feat.description, /Ability Score Increase: STR \+1, CON \+1/);
+
+  // The 2014 ASI menu includes the direct Ability Score Improvement (+2 or +1/+1) option.
+  const wizard2014 = CLASSES_2014.find((klass) => klass.slug === 'wizard')!;
+  const asi2014 = availableClassFeatures(wizard2014, 4).find((trait) => trait.id === 'ability-score-improvement-4');
+  assert.ok(asi2014?.choice?.options?.some((option) => option.value === '2014:ability-score-improvement'));
+});
