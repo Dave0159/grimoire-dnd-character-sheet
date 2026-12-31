@@ -74,6 +74,10 @@ export const BASE_EQUIPMENT: Record<string, EquipmentItem> = table([
   ['Splint Armor', 'armor', 60, { ac: 17, acDex: false, properties: ['Stealth Disadvantage', 'Strength 15'] }],
   ['Plate Armor', 'armor', 65, { ac: 18, acDex: false, properties: ['Stealth Disadvantage', 'Strength 15'] }],
   ['Shield', 'shield', 6, { ac: 2, properties: ['Shield'] }],
+  // Pugilist weapons (The Pugilist Class, third party)
+  ['Brass Knuckles', 'weapon', 1, { damage: '1d4', damageType: 'Bludgeoning', properties: ['Light'], mastery: 'Push' }],
+  ['Hand Claws', 'weapon', 2, { damage: '1d4', damageType: 'Slashing', properties: ['Finesse', 'Light'], mastery: 'Vex' }],
+  ['Punch Knife', 'weapon', 3, { damage: '1d4', damageType: 'Piercing', mastery: 'Sap' }],
   // Packs (kept as one inventory item; the description lists the contents)
   ['Explorer\u2019s Pack', 'pack', 55, { description: 'Backpack, bedroll, mess kit, tinderbox, 10 torches, 10 days of Rations, waterskin, and 50 feet of rope.' }],
   ['Dungeoneer\u2019s Pack', 'pack', 61.5, { description: 'Backpack, crowbar, hammer, 10 pitons, 10 torches, tinderbox, 10 days of Rations, waterskin, and 50 feet of rope.' }],
@@ -231,6 +235,12 @@ export const CLASS_EQUIPMENT: Record<Ruleset, Record<string, EquipmentPack[]>> =
         g('Dagger', 2), g('Arcane Focus (Quarterstaff)'), g('Robe'), g('Spellbook'), g('Scholar\u2019s Pack'),
       ]),
       pack('B', '55 GP', 55),
+    ],
+    pugilist: [
+      pack('A', 'Club, Handaxe, Gaming Set, Dungeoneer\u2019s Pack, and 31 GP', 31, [
+        g('Club'), g('Handaxe'), g('Gaming Set'), g('Dungeoneer\u2019s Pack'),
+      ]),
+      pack('B', '50 GP', 50),
     ],
   },
   '2014': {

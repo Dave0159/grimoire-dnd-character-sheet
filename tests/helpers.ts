@@ -1,5 +1,7 @@
 export {
   abilityModifier,
+  armorClassFor,
+  armorStatsFor,
   applyDamage,
   applyHeal,
   backupCharacter,
@@ -13,9 +15,11 @@ export {
   proficiencyBonus,
   sanitizeHp,
   saveTotal,
+  blankCharacter,
   shortRest,
   skillTotal,
   spellStats,
+  syncArmorClass,
   xpProgress,
 } from '../src/lib/dnd';
 export { sampleCharacter as sampleAccount } from '../src/lib/sample';

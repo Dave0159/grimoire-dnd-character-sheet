@@ -415,7 +415,13 @@ export function entryToInventoryItem(entry: CompendiumEntry): InventoryItem {
   const isArmor = entry.category === 'armor';
   const isMagic = entry.category === 'magic-item';
   const category: InventoryCategory = isWeapon || isArmor ? 'equipment' : isMagic ? (entry.attunement ? 'attunement' : 'other') : 'backpack';
-  const tags: string[] = [isWeapon ? 'Weapon' : isArmor ? 'Armor' : isMagic ? 'Magic Item' : 'Gear'];
+  const armorKind: InventoryItem['armorKind'] =
+    isArmor && entry.acBase !== null && entry.acBase !== undefined
+      ? /shield/i.test(entry.subtype ?? '')
+        ? 'shield'
+        : 'armor'
+      : undefined;
+  const tags: string[] = [isWeapon ? 'Weapon' : isArmor ? (armorKind === 'shield' ? 'Shield' : 'Armor') : isMagic ? 'Magic Item' : 'Gear'];
   if (entry.rarity) tags.push(entry.rarity);
   const properties = [...(entry.properties ?? []), ...(entry.subtype ? [entry.subtype] : [])];
 
@@ -443,6 +449,15 @@ export function entryToInventoryItem(entry: CompendiumEntry): InventoryItem {
           ruleset: entry.ruleset,
         }
       : { ruleset: entry.ruleset }),
+    ...(armorKind && typeof entry.acBase === 'number'
+      ? {
+          armorKind,
+          acBase: entry.acBase,
+          ...(armorKind === 'armor'
+            ? { acDexBonus: Boolean(entry.acDexBonus), acMaxBonus: entry.acMaxBonus ?? null }
+            : {}),
+        }
+      : {}),
   };
 }
 

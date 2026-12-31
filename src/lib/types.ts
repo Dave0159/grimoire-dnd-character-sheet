@@ -231,6 +231,8 @@ export interface Spell {
   source: string;
   tags: string[];
   freeCast: boolean;
+  /** Builder: given by a subclass feature and always prepared (does not use a pick). */
+  alwaysPrepared?: boolean;
   /** Homebrew / library metadata. Optional so old saved sheets stay valid. */
   homebrew?: boolean;
   version?: string;
@@ -286,6 +288,11 @@ export interface InventoryItem {
   damageType?: string;
   range?: string;
   mastery?: Mastery | null;
+  /** Armor data from the builder or SRD compendium. Optional so old saved sheets stay valid. */
+  armorKind?: 'armor' | 'shield';
+  acBase?: number;
+  acDexBonus?: boolean;
+  acMaxBonus?: number | null;
   ruleset?: Ruleset;
 }
 

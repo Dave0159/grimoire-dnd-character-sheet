@@ -37,10 +37,12 @@ import {
 } from '../dnd/catalogService';
 import { SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/subclasses2014';
 import { SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/subclasses2024';
+import { PUGILIST_SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/pugilistSubclasses2024';
 import { XGE_SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/xge2014';
 import { XGE_SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/xge2024';
 import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../../data/dnd/feats/xge';
 import { ASI_2014_FEAT, PHB_FEATS, PHB_FEATS_2014, PHB_FEATS_2024 } from '../../data/dnd/feats/phb';
+import { spellProgressionFor } from '../../data/dnd/classes/spellProgression';
 import { cryptoRandomInt } from '../dice';
 import {
   ABILITIES,
@@ -49,6 +51,7 @@ import {
   SKILLS,
   XP_THRESHOLDS,
   abilityModifier,
+  armorClassFor,
   characterSubtitle,
   clamp,
   proficiencyBonus,
@@ -71,9 +74,11 @@ import { normalizeConditionEffectList, normalizeModifierList, normalizeScalingLi
 import {
   MAGIC_INITIATE_CLASSES_2024,
   SPELL_CLASS_ABILITY,
+  alwaysPreparedSpellsFromText,
+  canonicalSpellName,
   magicInitiateGrant,
-  parseSpellcastingCounts,
   spellListClass,
+  type AlwaysPreparedSpell,
   type SpellGrantSpec,
 } from './spells';
 import {
@@ -127,7 +132,7 @@ export function blankRollGroup(id: string): AbilityRollGroup {
 
 export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
   return {
-    version: 1,
+    version: 2,
     step: 0,
     name: '',
     avatarBase64: null,
@@ -162,7 +167,7 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     abilityArray: { ...DEFAULT_STANDARD_ARRAY },
     abilityRollGroups: [],
     abilityOther: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
-    abilityOverride: { str: null, dex: null, con: null, int: null, wis: null, cha: null },
+    abilityOverride: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
     equipment: { classPack: null, backgroundMode: null, items: [], otherPossessions: '', coins: blankCoins() },
     spellPicks: {},
     spellClasses: {},
@@ -279,6 +284,7 @@ function normalizeDraftSpell(value: unknown): Spell | null {
     source: text(value.source),
     tags: stringList(value.tags),
     freeCast: Boolean(value.freeCast),
+    ...(value.alwaysPrepared ? { alwaysPrepared: true } : {}),
     ...(value.homebrew === undefined ? {} : { homebrew: Boolean(value.homebrew) }),
     ...(text(value.version) ? { version: text(value.version) } : {}),
     classes: stringList(value.classes),
@@ -300,6 +306,9 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   draft.settings = { expanded2024: settings.expanded2024 === true, expanded2014: settings.expanded2014 === true };
   draft.feats = stringList(input.feats).filter((key) => /^(2014|2024):[a-z0-9-]+$/.test(key)).slice(0, 40);
   draft.step = clamp(intOr(input.step, 0), 0, BUILDER_STEPS.length - 1);
+  // Version 1 drafts copied the sheet score into Override Score when they opened. Clear that
+  // once, so the override starts at 0 and only changes when the player sets it.
+  const legacyOverride = intOr(input.version, 1) < 2;
   draft.name = text(input.name).slice(0, 120);
   draft.avatarBase64 = typeof input.avatarBase64 === 'string' && input.avatarBase64.startsWith('data:image/') ? input.avatarBase64 : null;
   draft.speciesSlug = text(input.speciesSlug) || null;
@@ -353,9 +362,10 @@ export function normalizeDraft(input: unknown): BuilderDraft {
       : clamp(intOr(arrayValue, 8), 1, 20);
     draft.abilityOther[key] = clamp(intOr(abilityOther[key], 0), -10, 10);
     const overrideValue = abilityOverride[key];
-    draft.abilityOverride[key] = overrideValue === null || overrideValue === undefined || overrideValue === ''
-      ? null
-      : clamp(intOr(overrideValue, 10), 1, 30);
+    const parsedOverride = overrideValue === null || overrideValue === undefined || overrideValue === ''
+      ? 0
+      : clamp(intOr(overrideValue, 0), 0, 30);
+    draft.abilityOverride[key] = legacyOverride ? 0 : parsedOverride;
   }
   draft.abilityRollGroups = normalizeRollGroups(input.abilityRollGroups);
 
@@ -456,6 +466,16 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
   const draft = blankDraft(character.ruleset === '2014' ? '2014' : '2024');
   draft.name = character.name === 'Unnamed Adventurer' ? '' : character.name;
   draft.avatarBase64 = character.avatar_base64;
+
+  // A brand-new character starts from an empty draft: no sheet values are copied into the
+  // Override column, so every ability follows the builder choices until the player sets one.
+  const untouched =
+    !character.species &&
+    !character.class_line &&
+    !character.background.background &&
+    character.inventory.items.length === 0 &&
+    ABILITY_KEYS.every((key) => character.ability_scores[key] === 10);
+  if (untouched) return draft;
 
   const [speciesList, backgroundList, classList] = await Promise.all([
     getSpecies({ ruleset: 'all' }),
@@ -561,14 +581,6 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
     pickSubclass(second.klass, second.subclass, 'class2');
   }
 
-  // Ability scores: keep the sheet values through the Override column until the player changes them.
-  draft.abilityMethod = 'manual';
-  for (const key of ABILITY_KEYS) {
-    const score = clamp(Math.trunc(Number(character.ability_scores[key]) || 10), 1, 30);
-    draft.abilityBase[key] = clamp(score, 1, 20);
-    draft.abilityOverride[key] = score;
-  }
-
   // Inventory and coins: keep the sheet items; no pack or background gear is added again.
   draft.equipment = {
     classPack: 'skip',
@@ -663,6 +675,30 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
       if (featEdition === '2014') draft.settings.expanded2014 = true;
       else draft.settings.expanded2024 = true;
     }
+  }
+
+  // Ability scores: keep the sheet values as base scores. Species, background, and feat
+  // bonuses are added again by the picks above, so take them out of the base. The Override
+  // Score stays 0 (off) until the player sets it.
+  draft.abilityMethod = 'manual';
+  const importedSpecies = draft.speciesSlug
+    ? speciesList.find(
+        (entry) => entry.slug === draft.speciesSlug && entry.ruleset === (draft.speciesRuleset ?? draft.ruleset),
+      ) ?? null
+    : null;
+  const importedBackground = draft.backgroundSlug
+    ? backgroundList.find(
+        (entry) => entry.slug === draft.backgroundSlug && entry.ruleset === (draft.backgroundRuleset ?? draft.ruleset),
+      ) ?? null
+    : null;
+  const importedBonus: Partial<Record<AbilityKey, number>> = {};
+  addBonuses(importedBonus, speciesAbilityBonuses(draft, importedSpecies));
+  addBonuses(importedBonus, backgroundAbilityBonuses(draft, importedBackground));
+  addBonuses(importedBonus, featAbilityBonuses(draft));
+  for (const key of ABILITY_KEYS) {
+    const score = clamp(Math.trunc(Number(character.ability_scores[key]) || 10), 1, 30);
+    draft.abilityBase[key] = clamp(score - (importedBonus[key] ?? 0), 1, 20);
+    draft.abilityOverride[key] = 0;
   }
 
   return draft;
@@ -873,7 +909,8 @@ export interface AbilityRow {
   background: number;
   feat: number;
   other: number;
-  override: number | null;
+  /** 0 = no override (the computed total is used). */
+  override: number;
   total: number | null;
   modifier: number | null;
 }
@@ -927,7 +964,7 @@ export function featAbilityBonuses(
   return bonus;
 }
 
-/** Final ability rows: base + species + background + feat + other, with the optional override on top. */
+/** Final ability rows: base + species + background + feat + other, with a non-zero override on top. */
 export function abilityBreakdown(
   draft: BuilderDraft,
   species: SpeciesOption | null,
@@ -941,12 +978,12 @@ export function abilityBreakdown(
     const key = ability.key;
     const base = draft.abilityMethod === 'standard-array' ? draft.abilityArray[key] ?? null : draft.abilityBase[key] ?? null;
     const other = draft.abilityOther[key] ?? 0;
-    const override = draft.abilityOverride[key];
+    const override = draft.abilityOverride[key] ?? 0;
     const computed =
       base === null
         ? null
         : base + (speciesBonus[key] ?? 0) + (backgroundBonus[key] ?? 0) + (featBonus[key] ?? 0) + other;
-    const total = override !== null ? clamp(override, 1, 30) : computed === null ? null : clamp(computed, 1, 30);
+    const total = override > 0 ? clamp(override, 1, 30) : computed === null ? null : clamp(computed, 1, 30);
     rows[key] = {
       key,
       label: ability.label,
@@ -1017,6 +1054,8 @@ export function backgroundEquipmentItems(draft: Pick<BuilderDraft, 'equipment' |
 
 function equipmentItemToInventoryItem(item: EquipmentItem, source: string, ruleset: Ruleset, equippedDefault: boolean): InventoryItem {
   const isGear = item.kind === 'weapon' || item.kind === 'armor' || item.kind === 'shield';
+  // Armor and shields start unworn, like D&D Beyond. Equip them on the sheet to count them for AC.
+  const isArmor = item.kind === 'armor' || item.kind === 'shield';
   const mastery = ruleset === '2024' && item.mastery
     ? { name: item.mastery, description: WEAPON_MASTERIES[item.mastery]?.description ?? '' }
     : null;
@@ -1028,7 +1067,7 @@ function equipmentItemToInventoryItem(item: EquipmentItem, source: string, rules
     quantity: item.quantity,
     weight: item.weight,
     cost: item.cost ?? '',
-    equipped: equippedDefault && isGear,
+    equipped: equippedDefault && isGear && !isArmor,
     attuned: false,
     notes: '',
     properties: item.properties ?? [],
@@ -1038,6 +1077,13 @@ function equipmentItemToInventoryItem(item: EquipmentItem, source: string, rules
     ...(item.damageType ? { damageType: item.damageType } : {}),
     ...(item.range ? { range: item.range } : {}),
     ...(mastery ? { mastery } : {}),
+    ...(isArmor && typeof item.ac === 'number'
+      ? {
+          armorKind: item.kind as 'armor' | 'shield',
+          acBase: item.ac,
+          ...(item.kind === 'armor' ? { acDexBonus: Boolean(item.acDex), acMaxBonus: item.acMaxDex ?? null } : {}),
+        }
+      : {}),
     ruleset,
   };
 }
@@ -1120,7 +1166,10 @@ function withExpandedSubclasses(
 
 const SUBCLASS_FEATURES: Record<Ruleset, Record<string, Trait[]>> = {
   '2014': withExpandedSubclasses(SUBCLASS_FEATURES_2014, XGE_SUBCLASS_FEATURES_2014),
-  '2024': withExpandedSubclasses(SUBCLASS_FEATURES_2024, XGE_SUBCLASS_FEATURES_2024),
+  '2024': withExpandedSubclasses(
+    withExpandedSubclasses(SUBCLASS_FEATURES_2024, PUGILIST_SUBCLASS_FEATURES_2024),
+    XGE_SUBCLASS_FEATURES_2024,
+  ),
 };
 
 /** True when the Expanded Rules source (Xanathar's Guide) for this edition is on. */
@@ -1194,6 +1243,10 @@ function magicInitiateSpec(
     ruleset,
     cantripCount: 2,
     leveledCount: 1,
+    maxLevel: 1,
+    arcanumLevels: [],
+    alwaysPrepared: [],
+    alwaysPreparedSource: null,
     freeCastLeveled: true,
     hint: `Choose 2 ${listName}cantrips and 1 level 1 ${listName}spell from the same spell list. The level 1 spell can be cast once per Long Rest without a spell slot.`,
   };
@@ -1232,44 +1285,91 @@ export function spellGrantSpecs(
     }
   }
 
-  // Class spellcasting: the class spell list for the class level.
+  // Class spellcasting: the class spell list for the class level, up to the unlocked spell level.
   const classes: { klass: ClassOption | null | undefined; owner: ChoiceOwner; level: number }[] = [
     { klass: catalog.klass, owner: 'class', level: draft.classLevel },
   ];
   const hasSecond = !!(draft.classSlug2 && catalog.klass2 && catalog.klass2.slug !== catalog.klass?.slug);
   if (hasSecond) classes.push({ klass: catalog.klass2, owner: 'class2', level: draft.classLevel2 });
+  const abilities = abilityBreakdown(draft, catalog.species, catalog.background);
   for (const entry of classes) {
     const klass = entry.klass;
-    if (!klass?.spellcasting) continue;
-    const listClass = spellListClass(klass.name);
+    if (!klass) continue;
+    const subclass = chosenSubclass(klass, draft.choices, entry.owner);
+    const thirdCaster = !klass.spellcasting && (subclass === 'Eldritch Knight' || subclass === 'Arcane Trickster');
+    if (!klass.spellcasting && !thirdCaster) continue;
+    // Eldritch Knight and Arcane Trickster cast from the Wizard spell list.
+    const listClass = spellListClass(thirdCaster ? 'Wizard' : klass.name);
     if (!listClass) continue;
     const feature = availableClassFeatures(klass, entry.level, draft.choices, entry.owner).find(
       (trait) => trait.id === 'spellcasting' || trait.id === 'pact-magic',
     );
-    if (!feature) continue;
-    const counts = parseSpellcastingCounts(feature.description);
-    let cantripCount = counts.cantrips;
+    if (klass.spellcasting && !feature) continue;
+    const ability = klass.spellcasting?.ability ?? 'int';
+    const progression = spellProgressionFor(
+      klass.ruleset,
+      klass.slug,
+      entry.level,
+      subclass,
+      abilities[ability]?.modifier ?? 0,
+    );
+    if (!progression) continue;
+    let cantripCount = progression.cantrips;
     // 2024 Cleric Divine Order (Thaumaturge) and Druid Primal Order (Magician) add one cantrip.
     if (klass.ruleset === '2024') {
       if (selectedValues(draft, entry.owner, 'divine-order').includes('Thaumaturge')) cantripCount += 1;
       if (selectedValues(draft, entry.owner, 'primal-order').includes('Magician')) cantripCount += 1;
     }
+    // Always-prepared subclass spells (domain, oath, patron, origin spells) up to the unlocked level.
+    // They are added on the sheet for free and do not count against the pick counts.
+    const alwaysPrepared: AlwaysPreparedSpell[] = [];
+    let alwaysPreparedFeature = '';
+    const alwaysNames = new Set<string>();
+    for (const trait of availableClassFeatures(klass, entry.level, draft.choices, entry.owner)) {
+      if (trait.subclass !== subclass) continue;
+      const spells = alwaysPreparedSpellsFromText(trait.description, progression.maxLevel);
+      if (spells.length === 0) continue;
+      if (!alwaysPreparedFeature) alwaysPreparedFeature = trait.name;
+      for (const spell of spells) {
+        const key = canonicalSpellName(spell.name);
+        if (alwaysNames.has(key)) continue;
+        alwaysNames.add(key);
+        alwaysPrepared.push(spell);
+      }
+    }
+    const alwaysPreparedSource = alwaysPrepared.length > 0 ? `${klass.name} · ${alwaysPreparedFeature}` : null;
+    const alwaysHint =
+      alwaysPrepared.length > 0
+        ? ` Always prepared (${alwaysPreparedFeature}) and not counted in these picks: ${alwaysPrepared.map((spell) => spell.name).join(', ')}.`
+        : '';
+    const spellScope = progression.maxLevel <= 1 ? 'level 1' : `level ${progression.maxLevel} or lower`;
     const parts: string[] = [];
     if (cantripCount > 0) parts.push(`${cantripCount} ${listClass} cantrip${cantripCount === 1 ? '' : 's'}`);
-    if (counts.spells > 0) parts.push(`${counts.spells} level 1 ${listClass} spell${counts.spells === 1 ? '' : 's'}`);
-    else parts.push(`level 1 ${listClass} spells from your prepared list`);
+    if (progression.spells > 0) {
+      parts.push(`${progression.spells} ${listClass} spell${progression.spells === 1 ? '' : 's'} (${spellScope})`);
+    } else {
+      parts.push(`${spellScope} ${listClass} spells from your prepared list`);
+    }
+    if (progression.arcanumLevels.length > 0) {
+      parts.push(`1 Mystic Arcanum spell at each of levels ${progression.arcanumLevels.join(', ')}`);
+    }
+    const featureName = thirdCaster ? `${subclass} Spellcasting` : feature?.name ?? 'Spellcasting';
     specs.push({
       key: `${entry.owner}:spellcasting`,
-      title: `${klass.name} ${feature.name}`,
-      source: `${klass.name} · ${feature.name}`,
+      title: `${klass.name} ${featureName}`,
+      source: `${klass.name} · ${featureName}`,
       className: listClass,
       classOptions: [listClass],
-      ability: klass.spellcasting.ability,
+      ability,
       ruleset: klass.ruleset,
       cantripCount,
-      leveledCount: counts.spells,
+      leveledCount: progression.spells,
+      maxLevel: progression.maxLevel,
+      arcanumLevels: progression.arcanumLevels,
+      alwaysPrepared,
+      alwaysPreparedSource,
       freeCastLeveled: false,
-      hint: `Choose ${parts.join(' and ')}.`,
+      hint: `Choose ${parts.join(', ')}. Highest spell level unlocked at ${klass.name} level ${entry.level}: ${progression.maxLevel}.${alwaysHint}`,
     });
   }
 
@@ -1488,8 +1588,8 @@ export function draftIssues(draft: BuilderDraft, catalog: BuilderCatalog): Build
     if (spent === null) issues.abilities.push('Point Buy scores must stay between 8 and 15.');
     else if (spent > 27) issues.abilities.push('Point Buy: spend at most 27 points.');
   }
-  if (Object.values(draft.abilityOverride).some((value) => value !== null && (value < 1 || value > 30))) {
-    issues.abilities.push('Override scores must be between 1 and 30.');
+  if (Object.values(draft.abilityOverride).some((value) => value !== 0 && (value < 1 || value > 30))) {
+    issues.abilities.push('Override scores must be between 0 (off) and 30.');
   }
 
   // 5. Equipment: a conscious choice is required (Skip counts as a choice).
@@ -1763,7 +1863,9 @@ function pushAsiFeatFeatures(features: Feature[], draft: BuilderDraft): void {
  */
 function draftSpellsFor(draft: BuilderDraft, catalog: BuilderCatalog, existing: Spell[]): Spell[] {
   const specs = spellGrantSpecs(draft, catalog);
-  const hasAnyPicks = specs.some((spec) => (draft.spellPicks[spec.key]?.length ?? 0) > 0);
+  const hasAnyPicks = specs.some(
+    (spec) => (draft.spellPicks[spec.key]?.length ?? 0) > 0 || spec.alwaysPrepared.length > 0,
+  );
   if (!hasAnyPicks) return existing;
   const picked: Spell[] = [];
   const seen = new Set<string>();
@@ -1774,13 +1876,32 @@ function draftSpellsFor(draft: BuilderDraft, catalog: BuilderCatalog, existing: 
     if (!listClass) continue;
     const wanted = listClass.toLowerCase();
     const valid = picks.filter(
-      (spell) => !spell.classes?.length || spell.classes.some((name) => name.toLowerCase() === wanted),
+      (spell) =>
+        spell.level <= spec.maxLevel &&
+        (!spell.classes?.length || spell.classes.some((name) => name.toLowerCase() === wanted)),
     );
-    const cantrips = valid.filter((spell) => spell.level === 0);
-    const leveled = valid.filter((spell) => spell.level > 0);
+    // Always-prepared subclass spells come first: they are free and do not use a pick.
+    for (const spell of valid.filter((entry) => entry.alwaysPrepared)) {
+      const key = `${spell.level}:${spell.name.trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      picked.push({
+        ...spell,
+        source: spec.alwaysPreparedSource ?? spec.source,
+        freeCast: false,
+        alwaysPrepared: true,
+        ...(spell.version === '2014' || spell.version === '2024' ? { ruleset: spell.version } : {}),
+      });
+    }
+    const manual = valid.filter((entry) => !entry.alwaysPrepared);
+    const cantrips = manual.filter((spell) => spell.level === 0);
+    const arcanumLevels = spec.arcanumLevels;
+    const leveled = manual.filter((spell) => spell.level > 0 && !arcanumLevels.includes(spell.level));
+    const arcanum = arcanumLevels.flatMap((level) => manual.filter((spell) => spell.level === level).slice(0, 1));
     const chosen = [
       ...(spec.cantripCount > 0 ? cantrips.slice(0, spec.cantripCount) : cantrips),
       ...(spec.leveledCount > 0 ? leveled.slice(0, spec.leveledCount) : leveled),
+      ...arcanum,
     ];
     for (const spell of chosen) {
       const key = `${spell.level}:${spell.name.trim().toLowerCase()}`;
@@ -1928,22 +2049,6 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   const items = draftInventoryItems(draft, background, klass, catalog.equipment);
   const coins = normalizeCoins(draft.equipment.coins);
 
-  // Armor class: best worn armor (if any) + shield, otherwise 10 + DEX.
-  const dexMod = abilities.dex.modifier ?? 0;
-  let ac = 10 + dexMod;
-  if (klass && draft.equipment.classPack === 'A') {
-    const resolved = [
-      ...(catalog.equipment?.packs.find((entry) => entry.id === 'A')?.items ?? []),
-      ...backgroundEquipmentItems(draft, background),
-    ].map((grant) => resolveEquipmentItem(grant));
-    const armorCandidates = resolved
-      .filter((item) => item.kind === 'armor' && typeof item.ac === 'number')
-      .map((item) => item.ac! + (item.acDex ? Math.min(dexMod, item.acMaxDex ?? 99) : 0));
-    if (armorCandidates.length > 0) ac = Math.max(...armorCandidates);
-    const shields = resolved.filter((item) => item.kind === 'shield' && (item.ac ?? 0) > 0).length;
-    ac += shields * 2;
-  }
-
   // Hit points: max Hit Die at level 1, average (die/2 + 1) per level after, + CON each level.
   // With a second class, levels in that class always use the average roll.
   const hitDie = klass?.hitDie ?? 8;
@@ -2053,6 +2158,10 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
       tags: [feat.category],
     });
   }
+
+  // Armor class: only worn armor and shields count. New characters start with no armor worn,
+  // so they begin at 10 + DEX (or 12 + CON for Iron Chin) until the player equips gear on the sheet.
+  const ac = armorClassFor({ ability_scores: abilityScores, inventory: { coins, items }, features });
 
   // --- Actions -------------------------------------------------------------
   const classLabel = joinParts(classes.map((entry) => entry.klass.name), ' / ');

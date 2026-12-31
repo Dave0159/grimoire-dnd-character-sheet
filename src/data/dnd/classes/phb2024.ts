@@ -10,6 +10,7 @@ import { FEATURES_2024_A } from './features2024a';
 import { FEATURES_2024_B } from './features2024b';
 import type { AbilityKey, ChoiceOption, ClassOption, Trait } from '../types';
 import { XGE_SUBCLASS_OPTIONS_2024 } from './xge2024';
+import { PUGILIST_CLASS_2024 } from './pugilist2024';
 
 const FEATURES_2024: Record<string, Trait[]> = { ...FEATURES_2024_A, ...FEATURES_2024_B };
 
@@ -263,6 +264,8 @@ export const CLASSES_2024: ClassOption[] = [
   k('wizard', 'Wizard', 'Scholar of arcane secrets and spellbooks.',
     'Wizards are supreme spellcasters whose spellbooks hold the secrets of the multiverse.',
     ['int'], 6, ['int', 'wis'], [], SIMPLE, [], { ability: 'int', note: 'Wizard spell list; Intelligence is your spellcasting ability.' }, CHOICES_2024.wizard),
+  // Third-party class from "The Pugilist Class" book (2024 rules).
+  PUGILIST_CLASS_2024,
 ];
 
 // Skill Proficiencies is a required manual choice for every class; add it to each feature list.

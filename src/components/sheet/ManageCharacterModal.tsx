@@ -200,7 +200,7 @@ export function ManageCharacterModal({ character, onClose, onSave }: Props) {
               <Input id="manage-speed" label="Speed (ft.)" type="number" min={0} value={speed} onChange={setSpeed} />
               <Input id="manage-init" label="Initiative misc." type="number" value={initiative} onChange={setInitiative} />
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">Initiative total = DEX modifier + Initiative misc. Current HP and Temp HP stay in the HP widget.</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink/45">Armor Class counts only armor and shields equipped in Inventory. Set a value here to override it. Initiative total = DEX modifier + Initiative misc. Current HP and Temp HP stay in the HP widget.</p>
           </Section>
 
           <Section title="Ability Scores">

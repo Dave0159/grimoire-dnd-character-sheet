@@ -95,7 +95,7 @@ export interface BuilderSettings {
 }
 
 export interface BuilderDraft {
-  version: 1;
+  version: 2;
   /** Index of the step the player is on (0-5). */
   step: number;
   name: string;
@@ -138,8 +138,8 @@ export interface BuilderDraft {
   abilityRollGroups: AbilityRollGroup[];
   /** Optional flat "Other Modifier" per ability. */
   abilityOther: Record<AbilityKey, number>;
-  /** Optional final "Override Score" per ability. */
-  abilityOverride: Record<AbilityKey, number | null>;
+  /** Optional final "Override Score" per ability. 0 = off: the computed total is used. */
+  abilityOverride: Record<AbilityKey, number>;
   equipment: BuilderEquipmentState;
   /** Spells selected in the builder, keyed by spell grant (e.g. "background:origin-feat", "class:spellcasting"). */
   spellPicks: Record<string, Spell[]>;

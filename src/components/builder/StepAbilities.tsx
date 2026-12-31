@@ -102,11 +102,11 @@ export function StepAbilities({ draft, species, background, onPatch }: Props) {
 
   function setOverride(key: AbilityKey, raw: string) {
     const next = { ...draft.abilityOverride };
-    if (raw.trim() === '') next[key] = null;
+    if (raw.trim() === '') next[key] = 0;
     else {
       const value = Number(raw);
       if (!Number.isFinite(value)) return;
-      next[key] = clamp(Math.trunc(value), 1, 30);
+      next[key] = clamp(Math.trunc(value), 0, 30);
     }
     onPatch({ abilityOverride: next });
   }
@@ -432,33 +432,21 @@ export function StepAbilities({ draft, species, background, onPatch }: Props) {
                     <dt className="font-semibold text-ink/70">Modifier</dt>
                     <dd className="font-extrabold tabular-nums text-ink">{row.modifier === null ? '--' : formatMod(row.modifier)}</dd>
                   </div>
-                  <div className="grid grid-cols-5 gap-1 bg-[#fbf6ec] px-2 py-1.5 text-center text-[11px]">
-                    <div>
-                      <dt className="sheet-label">Base</dt>
-                      <dd className="font-bold text-ink">{row.base ?? '--'}</dd>
+                  <div className="flex items-center justify-between bg-[#fbf6ec] px-3 py-1.5">
+                    <dt className="font-semibold text-ink/70">Base Score</dt>
+                    <dd className="font-bold tabular-nums text-ink">{row.base ?? '--'}</dd>
+                  </div>
+                  <div className="bg-[#fbf6ec] px-3 py-1.5">
+                    <div className="flex items-center justify-between">
+                      <dt className="font-semibold text-ink/70">Bonus</dt>
+                      <dd className="font-bold tabular-nums text-emerald-700">{formatMod(row.species + row.background + row.feat)}</dd>
                     </div>
-                    <div>
-                      <dt className="sheet-label" title="Species bonus">Species</dt>
-                      <dd className={`font-bold ${row.species ? 'text-emerald-700' : 'text-ink/40'}`}>
-                        {row.species > 0 ? `+${row.species}` : row.species}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="sheet-label" title="Background bonus">Bkgd</dt>
-                      <dd className={`font-bold ${row.background ? 'text-emerald-700' : 'text-ink/40'}`}>
-                        {row.background > 0 ? `+${row.background}` : row.background}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="sheet-label" title="Feat ability increase">Feat</dt>
-                      <dd className={`font-bold ${row.feat ? 'text-emerald-700' : 'text-ink/40'}`}>
-                        {row.feat > 0 ? `+${row.feat}` : row.feat}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="sheet-label" title="Other modifier">Other</dt>
-                      <dd className={`font-bold ${row.other ? 'text-ink' : 'text-ink/40'}`}>{formatMod(row.other)}</dd>
-                    </div>
+                    <ul className="mt-1 space-y-0.5 text-[11px] text-ink/55">
+                      {row.species !== 0 ? <li>Species ({formatMod(row.species)})</li> : null}
+                      {row.background !== 0 ? <li>Background ({formatMod(row.background)})</li> : null}
+                      {row.feat !== 0 ? <li>Feat ({formatMod(row.feat)})</li> : null}
+                      {row.species + row.background + row.feat === 0 ? <li>No bonus</li> : null}
+                    </ul>
                   </div>
                 </dl>
 
@@ -480,18 +468,18 @@ export function StepAbilities({ draft, species, background, onPatch }: Props) {
                     <input
                       id={`ability-override-${key}`}
                       type="number"
-                      min={1}
+                      min={0}
                       max={30}
-                      placeholder="—"
-                      value={row.override ?? ''}
+                      placeholder="0"
+                      value={row.override}
                       onChange={(event) => setOverride(key, event.target.value)}
                       className="field min-h-9 text-sm"
                     />
                   </label>
                 </div>
-                {row.override !== null ? (
+                {row.override > 0 ? (
                   <p className="px-3 pb-3 text-[11px] text-ink/50">
-                    Override is active. Clear the field to use the computed total
+                    Override is active. Set it to 0 to use the computed total
                     {row.base !== null
                       ? ` (${clamp(row.base + row.species + row.background + row.feat + row.other, 1, 30)})`
                       : ''}

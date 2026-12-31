@@ -47,12 +47,12 @@ import {
   spellGrantSpecs,
   usesFromText,
 } from '../src/lib/builder/logic';
-import { spellFromLibrary, spellPickerEntries } from '../src/lib/builder/spells';
+import { spellEntryForName, spellFromLibrary, spellPickerEntries } from '../src/lib/builder/spells';
 import { normalizeLibraryList } from '../src/lib/spell-library';
 import phbSpellsJson from '../src/data/phb-spells.json';
 import xgeSpellsJson from '../src/data/xge-spells.json';
 import { backgroundGrantsFor } from '../src/lib/backgroundGrants';
-import { blankCharacter, normalizeCharacter } from '../src/lib/dnd';
+import { armorClassFor, blankCharacter, normalizeCharacter, syncArmorClass } from '../src/lib/dnd';
 import type { BuilderDraft } from '../src/lib/builder/types';
 import type { AbilityKey } from '../src/lib/types';
 
@@ -148,7 +148,7 @@ test('catalog service serves both rulesets from the local dataset', async () => 
 
   const classes2024 = await getClasses({ ruleset: '2024' });
   const classes2014 = await getClasses({ ruleset: '2014' });
-  assert.deepEqual(classes2024.map((entry) => entry.slug).sort(), [...CORE_CLASS_SLUGS].sort());
+  assert.deepEqual(classes2024.map((entry) => entry.slug).sort(), [...CORE_CLASS_SLUGS, 'pugilist'].sort());
   assert.deepEqual(classes2014.map((entry) => entry.slug).sort(), [...CORE_CLASS_SLUGS].sort());
   assert.equal((await getClassBySlug('wizard', '2024'))?.hitDie, 6);
   assert.equal((await getClassBySlug('wizard', '2014'))?.ruleset, '2014');
@@ -337,15 +337,17 @@ test('ability breakdown applies 2014 species increases including subrace and Hal
   });
 });
 
-test('standard array and override scores feed the final total', () => {
+test('standard array, other modifiers, and non-zero override scores feed the final total', () => {
   const draft = blankDraft('2024');
   // The Standard Array starts unassigned: no ability gets a value before the player picks one.
   assert.deepEqual(draft.abilityArray, { str: null, dex: null, con: null, int: null, wis: null, cha: null });
+  assert.deepEqual(draft.abilityOverride, { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, 'Override starts at 0');
   assert.equal(abilityBreakdown(draft, null, null).str.total, null, 'unassigned abilities have no total');
   draft.abilityArray = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
   draft.abilityOther = { str: 1, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
-  draft.abilityOverride = { str: null, dex: null, con: 18, int: null, wis: null, cha: 3 };
+  draft.abilityOverride = { str: 0, dex: 0, con: 18, int: 0, wis: 0, cha: 3 };
   const rows = abilityBreakdown(draft, null, null);
+  assert.equal(rows.str.override, 0, '0 means no override: the computed total is used');
   assert.equal(rows.str.total, 16);
   assert.equal(rows.str.modifier, 3);
   assert.equal(rows.con.total, 18);
@@ -470,6 +472,7 @@ test('normalizeDraft falls back safely and draftFromCharacter resumes saved stat
   assert.deepEqual(safe.choices, {});
 
   const cleaned = normalizeDraft({
+    version: 2,
     ruleset: '2014',
     step: 99,
     classLevel: 50,
@@ -489,7 +492,13 @@ test('normalizeDraft falls back safely and draftFromCharacter resumes saved stat
   assert.equal(cleaned.abilityBase.str, 20);
   assert.equal(cleaned.abilityBase.dex, 14);
   assert.equal(cleaned.abilityBase.con, 14);
-  assert.deepEqual(cleaned.abilityOverride, { str: null, dex: null, con: 25, int: null, wis: null, cha: null });
+  assert.deepEqual(cleaned.abilityOverride, { str: 0, dex: 0, con: 25, int: 0, wis: 0, cha: 0 });
+  const legacy = normalizeDraft({ version: 1, abilityOverride: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 } });
+  assert.deepEqual(
+    legacy.abilityOverride,
+    { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
+    'old auto-filled overrides are cleared once',
+  );
   assert.equal(cleaned.avatarBase64, null);
   assert.equal(cleaned.equipment.classPack, null);
   assert.equal(cleaned.equipment.items.length, 1);
@@ -566,8 +575,8 @@ test('2024 draft maps to a complete Dwarf Fighter sheet through one door', async
   // HP = d10 + CON 2 + Dwarven Toughness 1 at level 1.
   assert.equal(character.max_hp, 13);
   assert.equal(character.current_hp, 13);
-  // AC = Chain Mail 16 (DEX does not apply).
-  assert.equal(character.ac, 16);
+  // New characters start with no armor worn: AC = 10 + DEX (+1), not Chain Mail yet.
+  assert.equal(character.ac, 11);
   assert.equal(character.speed, 30);
   assert.deepEqual(character.character_details, { lifestyle: 'Modest', eyes: 'Hazel', skin: 'Weathered', hair: 'Black' });
   assert.deepEqual(character.proficiencies, {
@@ -586,7 +595,22 @@ test('2024 draft maps to a complete Dwarf Fighter sheet through one door', async
     assert.ok(names.includes(expectedName), `inventory has ${expectedName}`);
   }
   assert.equal(character.inventory.items.find((item) => item.name === 'Javelin')?.quantity, 8);
-  assert.equal(character.inventory.items.find((item) => item.name === 'Chain Mail')?.category, 'equipment');
+  const chainMail = character.inventory.items.find((item) => item.name === 'Chain Mail')!;
+  assert.equal(chainMail.category, 'equipment');
+  assert.equal(chainMail.equipped, false, 'armor starts unworn');
+  assert.equal(chainMail.armorKind, 'armor');
+  assert.equal(chainMail.acBase, 16);
+  assert.equal(character.inventory.items.find((item) => item.name === 'Greatsword')?.equipped, true, 'weapons stay equipped');
+  // Equipping Chain Mail on the sheet raises AC to 16 (DEX does not apply).
+  const wearingMail = {
+    ...character,
+    inventory: {
+      ...character.inventory,
+      items: character.inventory.items.map((item) => (item.id === chainMail.id ? { ...item, equipped: true } : item)),
+    },
+  };
+  assert.equal(armorClassFor(wearingMail), 16);
+  assert.equal(syncArmorClass(wearingMail, character).ac, 16);
   assert.equal(character.inventory.items.find((item) => item.name === 'Quiver')?.category, 'backpack');
   assert.deepEqual(character.inventory.coins, { cp: 0, sp: 0, ep: 0, gp: 18, pp: 0 });
   assert.deepEqual(character.currency, character.inventory.coins);
@@ -668,8 +692,8 @@ test('2014 draft maps Hill Dwarf Cleric with subrace, fixed ASI, armor, and 2014
   // HP = d8 + CON 2 + Hill Dwarf toughness 1.
   assert.equal(character.max_hp, 11);
   assert.equal(character.current_hp, 11);
-  // AC = Scale Mail 14 + DEX (max 2) + Shield 2.
-  assert.equal(character.ac, 18);
+  // No armor worn at build time: AC = 10 + DEX (+2).
+  assert.equal(character.ac, 12);
   assert.equal(character.speed, 25);
   assert.equal(character.senses.extras, 'Darkvision 60 ft.');
   assert.equal(character.saving_throws.wis.proficient, true);
@@ -951,13 +975,18 @@ test('draftFromCharacter fills a complete draft from a sheet without builder sta
   assert.equal(draft.classSlug2, 'warlock');
   assert.equal(draft.classLevel2, 1);
   assert.equal(classTotalLevel(draft), 4);
-  assert.equal(draft.abilityOverride.str, 17, 'imported ability scores stay on the sheet');
+  assert.equal(draft.abilityOverride.str, 0, 'the Override column starts at 0');
+  assert.equal(draft.abilityBase.str, 15, 'the sheet score is kept as base, without the +2 background bonus');
+  assert.equal(draft.abilityBase.dex, 12, 'and without the +1 background bonus');
   assert.equal(draft.equipment.classPack, 'skip', 'imported gear is not replaced by a new pack');
   assert.equal(draft.equipment.items.some((item) => item.name === 'Imported Axe'), true);
   assert.equal(draft.equipment.coins.gp, 12);
   assert.equal(draft.choices['class:skill-proficiencies'].includes('athletics'), true, 'class skills come from the sheet');
 
   const catalog = await loadDraftCatalog(draft);
+  const rows = abilityBreakdown(draft, catalog.species, catalog.background);
+  assert.equal(rows.str.total, 17, 'the computed total matches the sheet without an override');
+  assert.deepEqual(draft.abilityOverride, { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 });
   const issues = draftIssues(draft, catalog);
   assert.deepEqual(issues.species, [], 'species is complete');
   assert.deepEqual(issues.background, [], 'background is complete');
@@ -978,6 +1007,25 @@ test('draftFromCharacter fills a complete draft from a sheet without builder sta
   assert.equal(importedDraft.classSlug, 'fighter');
   assert.equal(importedDraft.classLevel, 3);
   assert.deepEqual(importedDraft.choices['class:martial-archetype'], ['Champion']);
+  const importedCatalog = await loadDraftCatalog(importedDraft);
+  const importedRows = abilityBreakdown(importedDraft, importedCatalog.species, importedCatalog.background);
+  assert.equal(importedRows.con.total, 10, 'the 2014 species bonus is not added twice');
+  assert.equal(importedRows.wis.total, 10);
+  assert.equal(importedDraft.abilityOverride.con, 0);
+});
+
+test('a brand-new character opens with Override 0 and no copied sheet values', async () => {
+  const draft = await draftFromCharacter(blankCharacter());
+  assert.deepEqual(draft.abilityOverride, { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 });
+  assert.equal(draft.abilityMethod, 'standard-array');
+  assert.equal(draft.abilityBase.str, null);
+  assert.equal(draft.equipment.classPack, null, 'the player still picks a starting equipment option');
+  assert.equal(draft.equipment.backgroundMode, null);
+  // The computed total is used while Override is 0; a non-zero value replaces it.
+  draft.abilityArray = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
+  assert.equal(abilityBreakdown(draft, null, null).str.total, 15);
+  draft.abilityOverride.str = 19;
+  assert.equal(abilityBreakdown(draft, null, null).str.total, 19);
 });
 
 test('usesFromText reads limited-use trackers from feature text', () => {
@@ -1382,4 +1430,410 @@ test('Builder spell picks: class Spellcasting and 2014 Magic Initiate choose the
   assert.deepEqual(character2014.spells.items.map((spell) => spell.name).sort(), ['Shield', 'Toll the Dead']);
   assert.equal(character2014.spells.items.find((spell) => spell.name === 'Toll the Dead')!.version, '2014');
   assert.equal(character2014.spells.items.find((spell) => spell.name === 'Shield')!.freeCast, true);
+});
+
+test('Builder spell progression: pick counts and unlocked spell level follow class level', async () => {
+  // 2024 Wizard level 5: 4 cantrips, 14 spellbook spells, level 3 spells unlocked.
+  const wizardDraft = blankDraft('2024');
+  wizardDraft.classSlug = 'wizard';
+  wizardDraft.classLevel = 5;
+  const wizardSpec = spellGrantSpecs(wizardDraft, await loadDraftCatalog(wizardDraft)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.ok(wizardSpec);
+  assert.equal(wizardSpec.cantripCount, 4);
+  assert.equal(wizardSpec.leveledCount, 14);
+  assert.equal(wizardSpec.maxLevel, 3);
+
+  // 2014 Bard level 5: known caster, 3 cantrips, 8 spells, level 3 spells unlocked.
+  const bardDraft = blankDraft('2014');
+  bardDraft.classSlug = 'bard';
+  bardDraft.classLevel = 5;
+  const bardSpec = spellGrantSpecs(bardDraft, await loadDraftCatalog(bardDraft)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.equal(bardSpec.cantripCount, 3);
+  assert.equal(bardSpec.leveledCount, 8);
+  assert.equal(bardSpec.maxLevel, 3);
+
+  // 2014 Cleric prepares Wisdom modifier + class level spells.
+  const clericDraft = blankDraft('2014');
+  clericDraft.classSlug = 'cleric';
+  clericDraft.classLevel = 5;
+  clericDraft.abilityMethod = 'manual';
+  clericDraft.abilityBase = { ...clericDraft.abilityBase, wis: 16 };
+  const clericSpec = spellGrantSpecs(clericDraft, await loadDraftCatalog(clericDraft)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.equal(clericSpec.leveledCount, 8);
+  assert.equal(clericSpec.maxLevel, 3);
+});
+
+test('Builder spell progression: half casters start at level 1 in 2024 and level 2 in 2014', async () => {
+  const paladin2024 = blankDraft('2024');
+  paladin2024.classSlug = 'paladin';
+  paladin2024.classLevel = 1;
+  const spec2024 = spellGrantSpecs(paladin2024, await loadDraftCatalog(paladin2024)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.ok(spec2024, '2024 Paladin has spell picks at level 1');
+  assert.equal(spec2024.cantripCount, 0);
+  assert.equal(spec2024.leveledCount, 2);
+  assert.equal(spec2024.maxLevel, 1);
+
+  const paladin2014 = blankDraft('2014');
+  paladin2014.classSlug = 'paladin';
+  paladin2014.classLevel = 1;
+  const catalog = await loadDraftCatalog(paladin2014);
+  assert.equal(
+    spellGrantSpecs(paladin2014, catalog).some((spec) => spec.key === 'class:spellcasting'),
+    false,
+    '2014 Paladin gets no spell picks at level 1',
+  );
+
+  paladin2014.classLevel = 5;
+  paladin2014.abilityMethod = 'manual';
+  paladin2014.abilityBase = { ...paladin2014.abilityBase, cha: 16 };
+  const spec2014 = spellGrantSpecs(paladin2014, catalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.ok(spec2014, '2014 Paladin has spell picks from level 2');
+  assert.equal(spec2014.leveledCount, 5, 'Charisma +3 plus half of Paladin level 5');
+  assert.equal(spec2014.maxLevel, 2);
+});
+
+test('Builder spell progression: third casters and Warlock unlock higher spell levels', async () => {
+  const fighter = blankDraft('2024');
+  fighter.classSlug = 'fighter';
+  fighter.classLevel = 3;
+  const fighterCatalog = await loadDraftCatalog(fighter);
+  const picker = fighterCatalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  fighter.choices[`class:${picker.id}`] = ['Eldritch Knight'];
+  const ek = spellGrantSpecs(fighter, fighterCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.ok(ek, 'Eldritch Knight has spell picks at Fighter level 3');
+  assert.equal(ek.className, 'Wizard');
+  assert.equal(ek.cantripCount, 2);
+  assert.equal(ek.leveledCount, 3);
+  assert.equal(ek.maxLevel, 1);
+
+  fighter.classLevel = 7;
+  const ek7 = spellGrantSpecs(fighter, fighterCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.equal(ek7.leveledCount, 5);
+  assert.equal(ek7.maxLevel, 2);
+
+  fighter.choices[`class:${picker.id}`] = ['Champion'];
+  assert.equal(
+    spellGrantSpecs(fighter, fighterCatalog).some((spec) => spec.key === 'class:spellcasting'),
+    false,
+    'A Champion has no spell list',
+  );
+
+  // Warlock 2014 level 11: level 6 spells unlock through Mystic Arcanum, one pick each.
+  const warlock = blankDraft('2014');
+  warlock.classSlug = 'warlock';
+  warlock.classLevel = 11;
+  const warlockSpec = spellGrantSpecs(warlock, await loadDraftCatalog(warlock)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.equal(warlockSpec.leveledCount, 11);
+  assert.equal(warlockSpec.maxLevel, 6);
+  assert.deepEqual(warlockSpec.arcanumLevels, [6]);
+
+  warlock.classLevel = 17;
+  const warlock17 = spellGrantSpecs(warlock, await loadDraftCatalog(warlock)).find(
+    (spec) => spec.key === 'class:spellcasting',
+  )!;
+  assert.equal(warlock17.maxLevel, 9);
+  assert.deepEqual(warlock17.arcanumLevels, [6, 7, 8, 9]);
+});
+
+test('Builder spell progression: higher-level picks map to the sheet and out-of-range picks are dropped', async () => {
+  const draft = blankDraft('2024');
+  draft.name = 'Archmage';
+  draft.speciesSlug = 'goliath';
+  draft.backgroundSlug = 'soldier';
+  draft.classSlug = 'wizard';
+  draft.classLevel = 5;
+  const catalog = await loadDraftCatalog(draft);
+  const library = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
+  const spec = spellGrantSpecs(draft, catalog).find((entry) => entry.key === 'class:spellcasting')!;
+  const fireball = spellPickerEntries(library, 'Wizard', '2024', 3).find((entry) => entry.name === 'Fireball')!;
+  assert.ok(fireball, 'Level 3 Wizard spells are offered at Wizard level 5');
+  assert.ok(
+    spellPickerEntries(library, 'Wizard', '2024', 2).length > 0,
+    'Level 2 Wizard spells are offered at Wizard level 5',
+  );
+  const polymorph = spellPickerEntries(library, 'Wizard', '2024', 4).find((entry) => entry.name === 'Polymorph')!;
+  assert.ok(polymorph, 'Polymorph exists as a level 4 Wizard spell');
+  draft.spellPicks['class:spellcasting'] = [
+    spellFromLibrary(fireball, spec, '2024'),
+    spellFromLibrary(polymorph, spec, '2024'),
+  ];
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.deepEqual(character.spells.items.map((spell) => spell.name), ['Fireball']);
+  assert.equal(character.spells.items[0].level, 3);
+});
+
+test('Builder always-prepared subclass spells: domain, oath, patron and origin spells unlock with spell level', async () => {
+  // 2024 Cleric: domain spells are always prepared and count apart from the class picks.
+  const cleric = blankDraft('2024');
+  cleric.classSlug = 'cleric';
+  cleric.classLevel = 1;
+  const clericCatalog = await loadDraftCatalog(cleric);
+  const clericPicker = clericCatalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  assert.deepEqual(
+    spellGrantSpecs(cleric, clericCatalog).find((spec) => spec.key === 'class:spellcasting')!.alwaysPrepared,
+    [],
+    'No subclass yet, so no always-prepared spells',
+  );
+
+  cleric.classLevel = 3;
+  cleric.choices[`class:${clericPicker.id}`] = ['Life Domain'];
+  const life3 = spellGrantSpecs(cleric, clericCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.equal(life3.leveledCount, 6, 'Domain spells do not change the class pick count');
+  assert.deepEqual(
+    life3.alwaysPrepared.map((spell) => spell.name),
+    ['Bless', 'Cure Wounds', 'Aid', 'Lesser Restoration'],
+    'Life Domain spells of level 1 and 2 at Cleric level 3',
+  );
+  assert.equal(life3.alwaysPreparedSource, 'Cleric · Life Domain Spells');
+
+  cleric.classLevel = 5;
+  const life5 = spellGrantSpecs(cleric, clericCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.deepEqual(
+    life5.alwaysPrepared.map((spell) => spell.name),
+    ['Bless', 'Cure Wounds', 'Aid', 'Lesser Restoration', 'Mass Healing Word', 'Revivify'],
+    'Level 3 domain spells join at Cleric level 5',
+  );
+
+  // 2014 Paladin: Oath spells become always prepared when the class reaches their spell level.
+  const paladin = blankDraft('2014');
+  paladin.classSlug = 'paladin';
+  paladin.classLevel = 3;
+  const paladinCatalog = await loadDraftCatalog(paladin);
+  const oathPicker = paladinCatalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  paladin.choices[`class:${oathPicker.id}`] = ['Oath of Vengeance'];
+  const oath3 = spellGrantSpecs(paladin, paladinCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.deepEqual(
+    oath3.alwaysPrepared.map((spell) => spell.name),
+    ['Bane', "Hunter's Mark"],
+    'Only level 1 Oath spells at Paladin level 3',
+  );
+
+  // 2014 Warlock patrons only expand the spell list: nothing is given for free.
+  const archfey = blankDraft('2014');
+  archfey.classSlug = 'warlock';
+  archfey.classLevel = 3;
+  const archfeyCatalog = await loadDraftCatalog(archfey);
+  const patronPicker = archfeyCatalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  archfey.choices[`class:${patronPicker.id}`] = ['The Archfey'];
+  const archfeySpec = spellGrantSpecs(archfey, archfeyCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.deepEqual(archfeySpec.alwaysPrepared, [], '2014 Archfey has an expanded list, not always-prepared spells');
+
+  // 2024 Warlock: patron spells are always prepared.
+  const fiend = blankDraft('2024');
+  fiend.classSlug = 'warlock';
+  fiend.classLevel = 3;
+  const fiendCatalog = await loadDraftCatalog(fiend);
+  const fiendPicker = fiendCatalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  fiend.choices[`class:${fiendPicker.id}`] = ['Fiend Patron'];
+  const fiend3 = spellGrantSpecs(fiend, fiendCatalog).find((spec) => spec.key === 'class:spellcasting')!;
+  assert.deepEqual(
+    fiend3.alwaysPrepared.map((spell) => spell.name),
+    ['Burning Hands', 'Command', 'Scorching Ray', 'Suggestion'],
+    'Fiend Patron spells of level 1 and 2 at Warlock level 3',
+  );
+});
+
+test('Builder always-prepared subclass spells map to the sheet without using a pick', async () => {
+  const draft = blankDraft('2024');
+  draft.name = 'Faithful Healer';
+  draft.speciesSlug = 'goliath';
+  draft.backgroundSlug = 'soldier';
+  draft.classSlug = 'cleric';
+  draft.classLevel = 3;
+  const catalog = await loadDraftCatalog(draft);
+  const picker = catalog.klass!.features.find((trait) => trait.subclassChoice)!;
+  draft.choices[`class:${picker.id}`] = ['Life Domain'];
+  const spec = spellGrantSpecs(draft, catalog).find((entry) => entry.key === 'class:spellcasting')!;
+  const library = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
+
+  // Same steps as the spell picker: resolve the always-prepared spells against the library.
+  const autoSpells = spec.alwaysPrepared.map((item) => {
+    const entry = spellEntryForName(library, item.name, item.level, 'Cleric', '2024')!;
+    assert.ok(entry, `${item.name} is in the spell library`);
+    return {
+      ...spellFromLibrary(entry, { ...spec, source: spec.alwaysPreparedSource!, freeCastLeveled: false }, '2024'),
+      id: `always:${item.name}`,
+      alwaysPrepared: true,
+    };
+  });
+  const cantrips = spellPickerEntries(library, 'Cleric', '2024', 0).slice(0, spec.cantripCount);
+  const level1 = spellPickerEntries(library, 'Cleric', '2024', 1);
+  const level2 = spellPickerEntries(library, 'Cleric', '2024', 2);
+  const autoNames = new Set(autoSpells.map((spell) => spell.name.toLowerCase()));
+  const manualLeveled = [...level1, ...level2]
+    .filter((entry) => !autoNames.has(entry.name.toLowerCase()))
+    .slice(0, 7)
+    .map((entry) => spellFromLibrary(entry, spec, '2024'));
+  assert.equal(manualLeveled.length, 7, 'One more leveled spell than the Cleric level 3 limit of 6');
+  draft.spellPicks['class:spellcasting'] = [
+    ...autoSpells,
+    ...cantrips.map((entry) => spellFromLibrary(entry, spec, '2024')),
+    ...manualLeveled,
+  ];
+
+  // The draft keeps the always-prepared flag through save and load.
+  const normalized = normalizeDraft(JSON.parse(JSON.stringify(draft)));
+  assert.equal(normalized.spellPicks['class:spellcasting'].filter((spell) => spell.alwaysPrepared).length, 4);
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  const names = character.spells.items.map((spell) => spell.name);
+  for (const name of ['Bless', 'Cure Wounds', 'Aid', 'Lesser Restoration']) {
+    assert.ok(names.includes(name), `${name} is always prepared on the sheet`);
+  }
+  const bless = character.spells.items.find((spell) => spell.name === 'Bless')!;
+  assert.equal(bless.alwaysPrepared, true);
+  assert.equal(bless.source, 'Cleric · Life Domain Spells');
+  assert.equal(bless.freeCast, false);
+  assert.equal(
+    character.spells.items.filter((spell) => !spell.alwaysPrepared && spell.level > 0).length,
+    6,
+    'The 7th leveled pick is dropped; always-prepared spells do not use a pick',
+  );
+  assert.equal(character.spells.items.filter((spell) => !spell.alwaysPrepared && spell.level === 0).length, spec.cantripCount);
+});
+
+test('The Pugilist (2024, third party) builds a sheet with subclass features, packs, and Iron Chin AC', async () => {
+  const pugilist = await getClassBySlug('pugilist', '2024');
+  assert.ok(pugilist);
+  assert.equal(pugilist.name, 'Pugilist');
+  assert.equal(pugilist.source, 'Pugilist 2024');
+  assert.equal(pugilist.hitDie, 10);
+  assert.deepEqual(pugilist.primaryAbility, ['str']);
+  assert.deepEqual(pugilist.savingThrows, ['str', 'con']);
+  assert.equal(await getClassBySlug('pugilist', '2014'), null);
+  const picker = pugilist.features.find((trait) => trait.id === 'subclass');
+  assert.equal(picker?.subclassChoice, true);
+  assert.equal(picker?.level, 3);
+  assert.deepEqual(
+    picker?.choice?.options?.map((option) => option.value),
+    ['Dog and Hound', 'Hand of Dread', 'Piss and Vinegar', 'Street Saint', 'Squared Circle', 'Sweet Science'],
+  );
+  // Every 2024 class loop test skips optional data; check the Pugilist ladder here.
+  const levels = new Set(pugilist.features.map((trait) => trait.level));
+  for (const level of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) {
+    assert.ok(levels.has(level), `Pugilist has a feature at level ${level}`);
+  }
+  assert.equal(pugilist.features.find((trait) => trait.id === 'epic-boon')?.level, 19);
+  assert.equal(pugilist.features.find((trait) => trait.id === 'subclass-feature-17')?.level, 17);
+
+  // Starting equipment packs.
+  const result = await getEquipmentByClass('pugilist', '2024');
+  assert.ok(result);
+  const packs = result.packs;
+  assert.deepEqual(packs.map((pack) => pack.id), ['A', 'B']);
+  assert.equal(packs[0].gold, 31);
+  assert.equal(packs[0].label, 'Club, Handaxe, Gaming Set, Dungeoneer\u2019s Pack, and 31 GP');
+  assert.equal(packs[1].gold, 50);
+  assert.equal(packs[1].goldOnly, true);
+  const packA = packs[0].items.map((item) => item.name);
+  for (const name of ['Club', 'Handaxe', 'Gaming Set', 'Dungeoneer’s Pack']) {
+    assert.ok(packA.includes(name), `pack A has ${name}`);
+  }
+
+  // Build a level 6 Dwarf Pugilist (Dog and Hound) with the Soldier background.
+  const draft = blankDraft('2024');
+  draft.name = 'Marla Vane';
+  draft.speciesSlug = 'dwarf';
+  draft.backgroundSlug = 'soldier';
+  draft.classSlug = 'pugilist';
+  draft.classLevel = 6;
+  draft.abilityMethod = 'manual';
+  draft.abilityBase = { str: 16, dex: 12, con: 16, int: 8, wis: 10, cha: 10 };
+  draft.backgroundAsiMode = '+2/+1';
+  draft.backgroundAsiPlus2 = 'str';
+  draft.backgroundAsiPlus1 = ['con'];
+  draft.choices = {
+    'species:languages': ['Elvish', 'Giant'],
+    'class:skill-proficiencies': ['athletics', 'intimidation'],
+    'class:subclass': ['Dog and Hound'],
+  };
+  draft.equipment.classPack = 'A';
+  draft.equipment.backgroundMode = 'equipment';
+  draft.equipment.coins = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
+
+  const [species, background, klass, equipment] = await Promise.all([
+    getSpeciesBySlug('dwarf', '2024'),
+    getBackgroundBySlug('soldier', '2024'),
+    getClassBySlug('pugilist', '2024'),
+    getEquipmentByClass('pugilist', '2024'),
+  ]);
+  const catalog = { species, background, klass, equipment };
+  const issues = draftIssues(draft, catalog);
+  assert.deepEqual(issues.species, []);
+  assert.deepEqual(issues.background, []);
+  assert.deepEqual(issues.class, []);
+  assert.deepEqual(issues.abilities, []);
+  assert.deepEqual(issues.equipment, []);
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.equal(character.class_line, 'Pugilist 6');
+  assert.equal(character.ruleset_source, 'PHB 2024');
+  const names = character.features.map((feature) => feature.name);
+  for (const name of ['Fisticuffs', 'Iron Chin', 'Moxie', 'Heavy Hitter', 'Dig Deep', 'Extra Attack', 'Haymaker', 'Moxie-Fueled Fists', 'Brawler’s Best Friend', 'Mutt With Moxie', 'Coordinated Attack']) {
+    assert.ok(names.includes(name), `sheet has ${name}`);
+  }
+  assert.equal(names.includes('Subclass Feature'), false, 'the chosen subclass replaces the placeholders');
+  assert.equal(names.includes('One-Two Punch'), false, 'Moxie effects stay in the Moxie text, not as extra features');
+  // Moxie tracker: 4 points at level 6, regained on a Short or Long Rest.
+  const moxie = character.features.find((feature) => feature.name === 'Moxie');
+  assert.equal(moxie?.uses?.max, 4);
+  assert.equal(moxie?.uses?.recharge, 'short');
+
+  // Starting gear: armor stays unworn, weapons are ready.
+  const armor = character.inventory.items.filter((item) => item.tags.includes('Armor') || item.tags.includes('Shield'));
+  assert.equal(armor.every((item) => item.equipped === false), true);
+  assert.equal(character.inventory.items.find((item) => item.name === 'Club')?.equipped, true);
+  // Iron Chin: STR 16 DEX 12 CON 16, no armor worn -> 12 + 3 = 15.
+  assert.equal(character.ac, 15);
+  assert.equal(character.ability_scores.con, 17, '16 + 1 from the Soldier background');
+
+  // Equipping armor on the sheet replaces Iron Chin with the armor formula.
+  const owned = character.inventory.items.find((item) => item.name === 'Club');
+  assert.ok(owned);
+  const leather = {
+    ...owned,
+    id: 'leather-1',
+    name: 'Leather Armor',
+    tags: ['Armor'],
+    armorKind: 'armor' as const,
+    acBase: 11,
+    acDexBonus: true,
+    acMaxBonus: null,
+    equipped: false,
+  };
+  const withLeather = { ...character, inventory: { ...character.inventory, items: [...character.inventory.items, leather] } };
+  assert.equal(armorClassFor(withLeather), 15, 'Leather Armor not worn yet: Iron Chin still applies');
+  const worn = { ...withLeather, inventory: { ...withLeather.inventory, items: withLeather.inventory.items.map((item) => (item.id === 'leather-1' ? { ...item, equipped: true } : item)) } };
+  assert.equal(armorClassFor(worn), 12, 'worn Leather Armor: 11 + DEX (+1)');
+  assert.equal(syncArmorClass(worn, withLeather).ac, 12);
+});
+
+test('Pugilist subclass features unlock at levels 3, 6, 11, and 17 for all six subclasses', () => {
+  const pugilist = CLASSES_2024.find((entry) => entry.slug === 'pugilist');
+  assert.ok(pugilist);
+  const picker = pugilist.features.find((trait) => trait.id === 'subclass');
+  const options = picker?.choice?.options?.map((option) => option.value) ?? [];
+  for (const option of options) {
+    const draft = blankDraft('2024');
+    draft.classSlug = 'pugilist';
+    draft.choices = { 'class:subclass': [option] };
+    const expected: Record<number, number> = { 3: 2, 6: 1, 11: 1, 17: 1 };
+    for (const level of [3, 6, 11, 17]) {
+      const features = availableClassFeatures(pugilist, level, draft.choices, 'class');
+      const subclassFeatures = features.filter((trait) => trait.subclass === option && trait.level === level);
+      assert.equal(subclassFeatures.length, expected[level], `${option} at level ${level}`);
+      assert.equal(features.filter((trait) => trait.subclass === option).every((trait) => (trait.level ?? 1) <= level), true);
+      assert.equal(features.some((trait) => trait.id === `subclass-feature-${level}`), false, `${option} drops placeholder ${level}`);
+    }
+  }
 });

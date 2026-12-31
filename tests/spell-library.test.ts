@@ -26,6 +26,7 @@ const storage = new MemoryStorage();
 };
 
 import phbSpellsJson from '../src/data/phb-spells.json';
+import xgeSpellsJson from '../src/data/xge-spells.json';
 import {
   castingTimeText,
   characterClasses,
@@ -53,6 +54,7 @@ import type { Spell, SpellLibraryEntry } from '../src/lib/types';
 
 const root = path.resolve(__dirname, '..');
 const phbLibrary = normalizeLibraryList(phbSpellsJson);
+const builtinLibrary = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
 
 function lightningSmite(): SpellLibraryEntry {
   const entry = normalizeLibraryEntry({
@@ -314,7 +316,7 @@ test('demo backend stores homebrew spells in the shared library and lets the own
   storage.clear();
 
   const baseCount = (await listSpellLibrary()).length;
-  assert.equal(baseCount, phbLibrary.length, 'demo library starts with the PHB list');
+  assert.equal(baseCount, builtinLibrary.length, 'demo library starts with the built-in PHB and XGE lists');
 
   const created = await createHomebrewSpell(lightningSmite());
   assert.equal(created.homebrew, true);

@@ -4,7 +4,10 @@ import {
   abilityModifier,
   applyDamage,
   applyHeal,
+  armorClassFor,
+  armorStatsFor,
   backupCharacter,
+  blankCharacter,
   characterSubtitle,
   formatMod,
   initiativeTotal,
@@ -19,6 +22,7 @@ import {
   shortRest,
   skillTotal,
   spellStats,
+  syncArmorClass,
   xpProgress,
 } from './helpers';
 
@@ -222,4 +226,82 @@ test('backupCharacter strips owner/share identity and forces sharing off', () =>
   const subtitle = characterSubtitle({ gender: 'female', species: 'Elf', class_line: 'Wizard 2', level: 2 });
   assert.equal(subtitle, 'female Elf Wizard 2');
   assert.equal(characterSubtitle({ gender: '', species: '', class_line: '', level: 3 }), 'Level 3 Adventurer');
+});
+
+test('armor class counts only armor and shields equipped on the sheet', () => {
+  const c = blankCharacter();
+  c.ability_scores.dex = 18; // +4
+  const scaleMail = {
+    id: 'armor-1',
+    name: 'Scale Mail',
+    category: 'equipment' as const,
+    description: '',
+    quantity: 1,
+    weight: 45,
+    cost: '',
+    equipped: false,
+    attuned: false,
+    notes: '',
+    properties: [],
+    source: '',
+    tags: ['Armor'],
+    armorKind: 'armor' as const,
+    acBase: 14,
+    acDexBonus: true,
+    acMaxBonus: 2,
+  };
+  const shield = {
+    ...scaleMail,
+    id: 'shield-1',
+    name: 'Shield',
+    tags: ['Shield'],
+    armorKind: 'shield' as const,
+    acBase: 2,
+    acDexBonus: false,
+    acMaxBonus: null,
+  };
+  c.inventory = { coins: c.inventory.coins, items: [scaleMail, shield] };
+
+  // Nothing worn: 10 + DEX (+4).
+  assert.equal(armorClassFor(c), 14);
+
+  // Only the shield worn: 10 + DEX + 2.
+  const shieldOnly = { ...c, inventory: { ...c.inventory, items: [scaleMail, { ...shield, equipped: true }] } };
+  assert.equal(armorClassFor(shieldOnly), 16);
+
+  // Both worn: Scale Mail 14 + DEX capped at 2 + Shield 2.
+  const worn = { ...c, inventory: { ...c.inventory, items: [{ ...scaleMail, equipped: true }, { ...shield, equipped: true }] } };
+  assert.equal(armorClassFor(worn), 18);
+
+  // Equipping gear updates the stored AC; a manual AC edit wins.
+  assert.equal(syncArmorClass(worn, c).ac, 18);
+  assert.equal(syncArmorClass({ ...c, ac: 20 }, c).ac, 20);
+
+  // Heavy armor ignores DEX.
+  const chainMail = { ...scaleMail, id: 'armor-2', name: 'Chain Mail', acBase: 16, acDexBonus: false, acMaxBonus: null, equipped: true };
+  const heavy = { ...c, inventory: { ...c.inventory, items: [chainMail] } };
+  assert.equal(armorClassFor(heavy), 16);
+
+  // Old saved items without armor fields still resolve from the base equipment table.
+  const legacy = { ...c, inventory: { ...c.inventory, items: [{ ...scaleMail, name: 'Chain Mail', equipped: true, armorKind: undefined, acBase: undefined, acDexBonus: undefined, acMaxBonus: undefined }] } };
+  assert.equal(armorStatsFor(legacy.inventory.items[0] as never)?.kind, 'armor');
+  assert.equal(armorClassFor(legacy), 16);
+
+  // Iron Chin (Pugilist 2024): 12 + CON with no armor and no Shield; blocked by Shield or armor.
+  const ironChin = {
+    ability_scores: { ...c.ability_scores, con: 16 },
+    inventory: { coins: c.inventory.coins, items: [scaleMail] },
+    features: [{ name: 'Iron Chin' }],
+  };
+  assert.equal(armorClassFor(ironChin), 15, '12 + CON (+3) beats 10 + DEX (+4)');
+  assert.equal(
+    armorClassFor({ ...ironChin, inventory: { ...ironChin.inventory, items: [scaleMail, { ...shield, equipped: true }] } }),
+    16,
+    'a Shield turns Iron Chin off',
+  );
+  assert.equal(
+    armorClassFor({ ...ironChin, inventory: { ...ironChin.inventory, items: [{ ...scaleMail, equipped: true }] } }),
+    16,
+    'worn armor turns Iron Chin off (Scale Mail 14 + DEX capped at 2)',
+  );
 });

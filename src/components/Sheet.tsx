@@ -80,6 +80,7 @@ import {
   proficiencyBonus,
   sanitizeHp,
   shortRest,
+  syncArmorClass,
   xpProgress,
 } from '@/lib/dnd';
 import {
@@ -594,7 +595,8 @@ export function Sheet({ mode, characterId, shareToken }: SheetProps) {
     async (updater: (previous: Character) => Character, successMessage?: string) => {
       if (readOnly || !character) return;
       const previous = character;
-      const next = updater(previous);
+      // Worn armor and shields set AC, like D&D Beyond. A manual AC edit still wins.
+      const next = syncArmorClass(updater(previous), previous);
       setCharacter(next);
       try {
         await updateCharacter(next.id, next);

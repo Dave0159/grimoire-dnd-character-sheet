@@ -8,6 +8,7 @@
  */
 import type { AbilityKey, Ruleset, Spell, SpellLibraryEntry } from '../types';
 import { SPELL_CLASSES, toCharacterSpell } from '../spell-library';
+import { spellLevelForName } from '../../data/dnd/classes/spellLevels';
 
 /** Magic Initiate list choices: 2024 names three lists, 2014 lets you pick any caster list. */
 export const MAGIC_INITIATE_CLASSES_2024 = ['Cleric', 'Druid', 'Wizard'] as const;
@@ -39,11 +40,78 @@ export interface SpellGrantSpec {
   ruleset: Ruleset;
   /** Cantrip picks offered; 0 means open-ended. */
   cantripCount: number;
-  /** Level 1 spell picks offered; 0 means open-ended. */
+  /** Leveled spell picks offered; 0 means open-ended. Picks at arcanum levels count apart. */
   leveledCount: number;
+  /** Highest spell level unlocked (1 for Magic Initiate). */
+  maxLevel: number;
+  /** Spell levels that each allow one extra pick (Warlock Mystic Arcanum, levels 6-9). */
+  arcanumLevels: number[];
+  /** Always-prepared subclass spells (domain, oath, patron, origin spells) up to the unlocked level. */
+  alwaysPrepared: AlwaysPreparedSpell[];
+  /** Source label for the always-prepared spells (e.g. "Cleric · Life Domain Spells"), or null. */
+  alwaysPreparedSource: string | null;
   /** Magic Initiate: the level 1 spell can be cast once per Long Rest without a slot. */
   freeCastLeveled: boolean;
   hint: string;
+}
+
+/** One always-prepared spell from a subclass feature. */
+export interface AlwaysPreparedSpell {
+  name: string;
+  level: number;
+}
+
+/** Lowercase letters and digits only, so ' vs ’ and spacing never split a match. */
+export function canonicalSpellName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** Spell names that carry an owner prefix in 2014 books ("Tasha’s Hideous Laughter"). */
+function spellNameAliases(name: string): string[] {
+  const wanted = canonicalSpellName(name);
+  const short = name.replace(/^[A-Za-z]+['’]s\s+/, '');
+  const alias = canonicalSpellName(short);
+  return alias && alias !== wanted ? [wanted, alias] : [wanted];
+}
+
+/**
+ * Spell names from a subclass feature that starts with "You always have these spells prepared."
+ * Reads the lists after each "Cantrip:", "Level N:", "Spell level N:" or "<Class> level N:" label.
+ */
+export function parseAlwaysPreparedSpells(description: string): string[] {
+  const text = (description ?? '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  if (!/^you always have these spells prepared/i.test(text)) return [];
+  const body = text.replace(/^you always have these spells prepared\.?\s*/i, '');
+  const names: string[] = [];
+  for (const part of body.split(/\.(?:\s+|$)/)) {
+    const colon = part.indexOf(':');
+    if (colon < 0) continue;
+    const label = part.slice(0, colon);
+    if (!/\b(?:level|cantrips?)\b/i.test(label)) continue;
+    for (const raw of part.slice(colon + 1).split(',')) {
+      const name = raw.replace(/\.+$/, '').trim();
+      if (name && name.length <= 50) names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Always-prepared spells for a subclass feature text, limited to the spell levels the class
+ * has unlocked (cantrips always count). Names missing from the built-in list are skipped.
+ */
+export function alwaysPreparedSpellsFromText(description: string, maxLevel: number): AlwaysPreparedSpell[] {
+  const spells: AlwaysPreparedSpell[] = [];
+  const seen = new Set<string>();
+  for (const name of parseAlwaysPreparedSpells(description)) {
+    const level = spellLevelForName(name);
+    if (level === null || level > maxLevel) continue;
+    const key = canonicalSpellName(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    spells.push({ name, level });
+  }
+  return spells;
 }
 
 /** Canonical spell list class name, e.g. "wizard" -> "Wizard". */
@@ -92,6 +160,25 @@ function versionRank(entry: SpellLibraryEntry, ruleset: Ruleset): number {
   if (entry.version === ruleset) return 0;
   if (entry.version === '2014' || entry.version === '2024') return 1;
   return 2;
+}
+
+/** One library entry for a spell name and level, preferring the class list and ruleset version. */
+export function spellEntryForName(
+  entries: SpellLibraryEntry[],
+  name: string,
+  level: number,
+  className: string,
+  ruleset: Ruleset,
+): SpellLibraryEntry | null {
+  const aliases = spellNameAliases(name);
+  const inClass = spellPickerEntries(entries, className, ruleset, level).find((entry) =>
+    aliases.includes(canonicalSpellName(entry.name)),
+  );
+  if (inClass) return inClass;
+  const anyList = entries
+    .filter((entry) => entry.level === level && aliases.includes(canonicalSpellName(entry.name)))
+    .sort((a, b) => versionRank(a, ruleset) - versionRank(b, ruleset));
+  return anyList[0] ?? null;
 }
 
 /**

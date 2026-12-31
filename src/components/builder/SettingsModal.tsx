@@ -71,7 +71,7 @@ export function BuilderSettingsModal({ settings, onChange, onClose }: Props) {
         <SourceRow
           id="builder-source-2024-core"
           title="5.5e Core Rules"
-          description="Character options from the 5.5e Player’s Handbook (2024): 12 classes, 10 species, 16 backgrounds, 48 subclasses."
+          description="Character options from the 5.5e Player’s Handbook (2024): 12 classes, 10 species, 16 backgrounds, 48 subclasses. Also includes The Pugilist Class (third party, 2024): 1 class and 6 subclasses."
           checked
           disabled
         />

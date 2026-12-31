@@ -19,6 +19,7 @@ import type {
 } from './types';
 import { normalizeConditionEffectList, normalizeModifierList, normalizeScalingList } from './spell-library';
 import { isAvatarDataUrl } from './portrait';
+import { BASE_EQUIPMENT } from '../data/dnd/equipment';
 
 export const ABILITIES: { key: AbilityKey; label: string }[] = [
   { key: 'str', label: 'Strength' },
@@ -172,6 +173,88 @@ export function passiveScore(character: Character, id: 'perception' | 'investiga
 
 export function initiativeTotal(character: Character): number {
   return abilityModifier(character.ability_scores.dex) + asInt(character.initiative_bonus);
+}
+
+export interface ArmorStats {
+  kind: 'armor' | 'shield';
+  ac: number;
+  dex: boolean;
+  maxDex: number | null;
+}
+
+/** Armor stats for an inventory item: saved fields first, then the base equipment table by name. */
+export function armorStatsFor(item: InventoryItem): ArmorStats | null {
+  if (item.armorKind && typeof item.acBase === 'number') {
+    return {
+      kind: item.armorKind,
+      ac: item.acBase,
+      dex: item.armorKind === 'armor' && Boolean(item.acDexBonus),
+      maxDex: item.armorKind === 'armor' ? item.acMaxBonus ?? null : null,
+    };
+  }
+  const base = BASE_EQUIPMENT[item.name.trim()];
+  if (base && (base.kind === 'armor' || base.kind === 'shield') && typeof base.ac === 'number') {
+    return {
+      kind: base.kind,
+      ac: base.ac,
+      dex: base.kind === 'armor' && Boolean(base.acDex),
+      maxDex: base.kind === 'armor' ? base.acMaxDex ?? null : null,
+    };
+  }
+  return null;
+}
+
+/** True when the character has Iron Chin (Pugilist) or another feature that sets an unarmored base AC. */
+function hasIronChin(features: Pick<Feature, 'name'>[] | undefined): boolean {
+  return (features ?? []).some((feature) => feature.name === 'Iron Chin');
+}
+
+/** AC from worn armor and shields: 10 + DEX when nothing is worn, like D&D Beyond. */
+export function armorClassFor(
+  character: Pick<Character, 'ability_scores' | 'inventory'> & { features?: Pick<Feature, 'name'>[] },
+): number {
+  const dexMod = abilityModifier(character.ability_scores.dex);
+  let bestArmor = 10 + dexMod;
+  let shield = 0;
+  let wearingArmor = false;
+  for (const item of character.inventory.items) {
+    if (!item.equipped) continue;
+    const stats = armorStatsFor(item);
+    if (!stats) continue;
+    if (stats.kind === 'shield') {
+      shield = Math.max(shield, stats.ac);
+    } else {
+      wearingArmor = true;
+      const value = stats.ac + (stats.dex ? Math.min(dexMod, stats.maxDex ?? 99) : 0);
+      if (value > bestArmor) bestArmor = value;
+    }
+  }
+  // Iron Chin (Pugilist): base AC 12 + CON while wearing no armor and no Shield.
+  if (!wearingArmor && shield === 0 && hasIronChin(character.features)) {
+    bestArmor = Math.max(bestArmor, 12 + abilityModifier(character.ability_scores.con));
+  }
+  return bestArmor + shield;
+}
+
+/** Changes that can move AC: DEX and CON scores, Iron Chin, or the equipped armor and shield list. */
+function armorKey(character: Pick<Character, 'ability_scores' | 'inventory'> & { features?: Pick<Feature, 'name'>[] }): string {
+  return JSON.stringify([
+    asInt(character.ability_scores.dex, 10),
+    asInt(character.ability_scores.con, 10),
+    hasIronChin(character.features),
+    character.inventory.items.flatMap((item) => {
+      const stats = armorStatsFor(item);
+      return stats ? [[item.id, item.name, item.equipped, stats]] : [];
+    }),
+  ]);
+}
+
+/** Recompute AC from worn armor when equipment or DEX changed. A manual AC edit wins. */
+export function syncArmorClass(next: Character, previous: Character): Character {
+  if (next.ac !== previous.ac) return next;
+  if (armorKey(next) === armorKey(previous)) return next;
+  const ac = armorClassFor(next);
+  return ac === next.ac ? next : { ...next, ac };
 }
 
 export function spellStats(character: Pick<Character, 'ability_scores' | 'proficiency_bonus' | 'spells'>): {
@@ -539,6 +622,7 @@ function normalizeSpell(input: unknown): Spell | null {
     freeCast: Boolean(input.freeCast),
   };
   // Library / homebrew metadata is optional so older saved sheets stay valid.
+  if (input.alwaysPrepared) base.alwaysPrepared = true;
   if (input.homebrew) base.homebrew = true;
   if (input.version) base.version = String(input.version);
   if (Array.isArray(input.classes)) base.classes = stringArray(input.classes);
@@ -592,6 +676,10 @@ function normalizeInventoryItem(input: unknown): InventoryItem | null {
     ...(typeof input.damageType === 'string' && input.damageType ? { damageType: input.damageType } : {}),
     ...(typeof input.range === 'string' && input.range ? { range: input.range } : {}),
     ...(mastery ? { mastery } : input.mastery === null ? { mastery: null } : {}),
+    ...(input.armorKind === 'armor' || input.armorKind === 'shield' ? { armorKind: input.armorKind } : {}),
+    ...(typeof input.acBase === 'number' ? { acBase: Math.trunc(input.acBase) } : {}),
+    ...(typeof input.acDexBonus === 'boolean' ? { acDexBonus: input.acDexBonus } : {}),
+    ...(typeof input.acMaxBonus === 'number' ? { acMaxBonus: Math.trunc(input.acMaxBonus) } : input.acMaxBonus === null ? { acMaxBonus: null } : {}),
     ...(input.ruleset === '2024' || input.ruleset === '2014' ? { ruleset: input.ruleset } : {}),
   };
 }

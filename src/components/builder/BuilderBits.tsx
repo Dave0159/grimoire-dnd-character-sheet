@@ -329,14 +329,16 @@ export function SearchBox({
   );
 }
 
-export function SourceBadge({ ruleset }: { ruleset: '2014' | '2024' }) {
+export function SourceBadge({ ruleset, source }: { ruleset: '2014' | '2024'; source?: string }) {
+  // Third-party sources (e.g. "Pugilist 2024") show their own label instead of "PHB".
+  const label = source && !/^PHB\b/i.test(source) ? source : `PHB ${ruleset}`;
   return (
     <span
       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] ${
         ruleset === '2024' ? 'border-crimson/30 bg-crimson-soft text-crimson-dark' : 'border-amber-300/70 bg-amber-50 text-amber-800'
       }`}
     >
-      PHB {ruleset}
+      {label}
     </span>
   );
 }

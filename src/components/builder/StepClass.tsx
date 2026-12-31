@@ -129,7 +129,7 @@ function ActiveClass({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-2xl font-semibold leading-tight text-ink">{klass.name}</h2>
-              <SourceBadge ruleset={klass.ruleset} />
+              <SourceBadge ruleset={klass.ruleset} source={klass.source} />
               {owner === 'class2' ? (
                 <span className="chip border-stone-300 bg-stone-50 text-ink/60">Second class</span>
               ) : null}
@@ -354,7 +354,7 @@ export function StepClass({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="font-display text-base font-semibold leading-tight text-ink">{entry.name}</span>
-                    <SourceBadge ruleset={entry.ruleset} />
+                    <SourceBadge ruleset={entry.ruleset} source={entry.source} />
                   </span>
                   <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-ink/55">{entry.tagline}</span>
                   <span className="mt-1 block text-[11px] font-medium text-ink/45">
@@ -528,7 +528,7 @@ function ConfirmAddClassModal({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-display text-xl font-semibold text-ink">{klass.name}</h3>
-            <SourceBadge ruleset={klass.ruleset} />
+            <SourceBadge ruleset={klass.ruleset} source={klass.source} />
           </div>
           <p className="mt-1 text-sm leading-relaxed text-ink/65">{klass.tagline}</p>
           <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-[13px] sm:grid-cols-2">
