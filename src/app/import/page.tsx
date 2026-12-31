@@ -768,7 +768,7 @@ export default function ImportPage() {
                         { key: 'spells', label: 'Spells', count: draft.spells.items.length },
                         { key: 'inventory', label: 'Inventory', count: draft.inventory.items.length },
                         { key: 'features', label: 'Features & traits', count: draft.features.length },
-                        { key: 'extras', label: 'Extras (allies, contacts, enemies)', count: Object.values(draft.extras).filter((value) => value.trim()).length },
+                        { key: 'extras', label: 'Notes & Extras (allies, contacts, enemies, creatures)', count: [draft.extras.allies, draft.extras.organizations, draft.extras.contacts, draft.extras.enemies, draft.extras.other].filter((value) => value.trim()).length + draft.extras.creatures.length },
                       ] as const
                     ).map((section) => (
                       <details key={section.key} className="rounded-lg border border-crimson/12 bg-[#fbf6ec] px-3 py-2.5" open={section.key === 'actions' && section.count === 0}>

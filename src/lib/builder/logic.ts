@@ -1915,6 +1915,7 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
       contacts: '',
       enemies: '',
       other: draft.equipment.otherPossessions,
+      creatures: [],
     },
     updated_at: nowIso,
   };

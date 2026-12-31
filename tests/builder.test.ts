@@ -46,6 +46,7 @@ import {
   speciesAbilityBonuses,
   usesFromText,
 } from '../src/lib/builder/logic';
+import { backgroundGrantsFor } from '../src/lib/backgroundGrants';
 import { blankCharacter, normalizeCharacter } from '../src/lib/dnd';
 import type { BuilderDraft } from '../src/lib/builder/types';
 import type { AbilityKey } from '../src/lib/types';
@@ -1212,4 +1213,38 @@ test('Ability Score Improvement feature offers a feat menu and applies the choic
   const wizard2014 = CLASSES_2014.find((klass) => klass.slug === 'wizard')!;
   const asi2014 = availableClassFeatures(wizard2014, 4).find((trait) => trait.id === 'ability-score-improvement-4');
   assert.ok(asi2014?.choice?.options?.some((option) => option.value === '2014:ability-score-improvement'));
+});
+
+test('Background tab shows grants and the Extras tab stores a creature list', async () => {
+  const draft = completeDwarfFighter2024();
+  const catalog = await loadDraftCatalog(draft);
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+
+  const view = backgroundGrantsFor(character);
+  assert.ok(view);
+  assert.equal(view.name, 'Soldier');
+  const value = (label: string) => view.grants.find((grant) => grant.label === label)?.value ?? '';
+  assert.equal(value('Ability Increases'), 'STR +2, CON +1');
+  assert.equal(value('Skills'), 'Athletics, Intimidation');
+  assert.equal(value('Tool'), 'Gaming Set');
+  assert.equal(value('Origin Feat'), 'Savage Attacker');
+  assert.match(value('Equipment'), /Spear/);
+  assert.match(value('Equipment'), /14 GP/);
+
+  character.extras.creatures = [
+    {
+      id: 'creature-1',
+      name: 'Frost Wolf',
+      category: 'companion',
+      sizeType: 'Large Beast',
+      ac: '13',
+      hp: '26 (4d10 + 4)',
+      speed: '40 ft.',
+      cr: '1',
+      notes: 'Bite: 1d8 + 2 Piercing.',
+    },
+  ];
+  const roundTripped = normalizeCharacter(JSON.parse(JSON.stringify(character)));
+  assert.deepEqual(roundTripped.extras.creatures, character.extras.creatures);
+  assert.equal(roundTripped.extras.allies, 'Order of the Silver Anvil');
 });

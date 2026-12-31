@@ -636,7 +636,7 @@ const REVIEW_SPEC: { key: string; label: string; group: string }[] = [
   { key: 'inventory', label: 'Inventory', group: 'Sheet sections' },
   { key: 'features', label: 'Features & traits', group: 'Sheet sections' },
   { key: 'notes', label: 'Notes', group: 'Sheet sections' },
-  { key: 'extras', label: 'Allies, contacts & enemies', group: 'Sheet sections' },
+  { key: 'extras', label: 'Allies, contacts & enemies (Notes)', group: 'Sheet sections' },
 ];
 
 const SAVE_ALIASES: Record<AbilityKey, { prof: string[]; expertise: string[]; total: string[] }> = {
@@ -2647,7 +2647,9 @@ function reviewValue(key: string, c: Character): string {
     case 'notes':
       return `${c.notes.length} note${c.notes.length === 1 ? '' : 's'}`;
     case 'extras':
-      return Object.values(c.extras).filter(Boolean).length ? 'Some details found' : '—';
+      return c.extras.allies || c.extras.organizations || c.extras.contacts || c.extras.enemies || c.extras.other
+        ? 'Some details found'
+        : '—';
     default:
       return '';
   }

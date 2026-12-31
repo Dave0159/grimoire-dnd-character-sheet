@@ -334,12 +334,35 @@ export interface Note {
   updated_at: string;
 }
 
+export type CreatureCategory = 'mount' | 'familiar' | 'companion' | 'wild-shape' | 'summon' | 'sidekick' | 'vehicle' | 'other';
+
+/** One creature stat block on the Extras tab (mount, familiar, wild shape, and so on). */
+export interface ExtraCreature {
+  id: string;
+  name: string;
+  category: CreatureCategory;
+  /** Size and type, e.g. "Large Beast". */
+  sizeType: string;
+  ac: string;
+  hp: string;
+  speed: string;
+  /** Challenge Rating, e.g. "2 (450 XP)". */
+  cr: string;
+  /** Traits, actions, and other notes. */
+  notes: string;
+}
+
+/**
+ * Sheet extras. The text fields are shown on the Notes tab (like D&D Beyond);
+ * `creatures` is the Extras tab list.
+ */
 export interface Extras {
   allies: string;
   organizations: string;
   contacts: string;
   enemies: string;
   other: string;
+  creatures: ExtraCreature[];
 }
 
 export interface Character {

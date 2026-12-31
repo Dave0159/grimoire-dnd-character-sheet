@@ -1,5 +1,5 @@
 import { uid } from './dnd';
-import type { ActionItem, Feature, InventoryItem, Spell } from './types';
+import type { ActionItem, CreatureCategory, Feature, InventoryItem, Spell } from './types';
 
 export type ItemKind = 'action' | 'spell' | 'inventory' | 'feature';
 export type AnyItem = ActionItem | Spell | InventoryItem | Feature;
@@ -105,4 +105,15 @@ export const FEATURE_CATEGORY_LABELS: Record<Feature['category'], string> = {
   class: 'Class Feature',
   species: 'Species Trait',
   feat: 'Feat',
+};
+
+export const CREATURE_CATEGORY_LABELS: Record<CreatureCategory, string> = {
+  mount: 'Mount',
+  familiar: 'Familiar',
+  companion: 'Animal Companion',
+  'wild-shape': 'Wild Shape',
+  summon: 'Summon',
+  sidekick: 'Sidekick',
+  vehicle: 'Vehicle',
+  other: 'Other',
 };

@@ -4,6 +4,8 @@ import type {
   ActiveCondition,
   ActionItem,
   Character,
+  CreatureCategory,
+  ExtraCreature,
   Feature,
   InventoryItem,
   SaveEntry,
@@ -427,7 +429,7 @@ export function blankCharacter(): Character {
       backstory: '',
     },
     notes: [],
-    extras: { allies: '', organizations: '', contacts: '', enemies: '', other: '' },
+    extras: { allies: '', organizations: '', contacts: '', enemies: '', other: '', creatures: [] },
     created_at: now,
     updated_at: now,
   };
@@ -486,6 +488,27 @@ function normalizeAction(input: unknown): ActionItem | null {
         }
       : undefined,
     ...(input.ruleset === '2024' || input.ruleset === '2014' ? { ruleset: input.ruleset } : {}),
+  };
+}
+
+const CREATURE_CATEGORIES: CreatureCategory[] = ['mount', 'familiar', 'companion', 'wild-shape', 'summon', 'sidekick', 'vehicle', 'other'];
+
+function normalizeCreature(input: unknown): ExtraCreature | null {
+  if (!isRecord(input)) return null;
+  const name = String(input.name ?? '').trim();
+  if (!name) return null;
+  return {
+    id: String(input.id ?? uid()),
+    name,
+    category: CREATURE_CATEGORIES.includes(input.category as CreatureCategory)
+      ? (input.category as CreatureCategory)
+      : 'other',
+    sizeType: String(input.sizeType ?? ''),
+    ac: String(input.ac ?? ''),
+    hp: String(input.hp ?? ''),
+    speed: String(input.speed ?? ''),
+    cr: String(input.cr ?? ''),
+    notes: String(input.notes ?? ''),
   };
 }
 
@@ -771,6 +794,9 @@ export function normalizeCharacter(input: unknown): Character {
     contacts: String(ex.contacts ?? ''),
     enemies: String(ex.enemies ?? ''),
     other: String(ex.other ?? ''),
+    creatures: Array.isArray(ex.creatures)
+      ? ex.creatures.map(normalizeCreature).filter((x): x is ExtraCreature => !!x)
+      : [],
   };
 
   if (typeof raw.created_at === 'string') c.created_at = raw.created_at;

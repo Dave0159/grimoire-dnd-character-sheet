@@ -40,7 +40,7 @@ export const BUILDER_STEPS: BuilderStepDef[] = [
   { id: 'next', label: "What's Next", short: "6. WHAT'S NEXT" },
 ];
 
-/** Step 2 manual details. Identity/background fields map onto Character.background and extras. */
+/** Step 2 manual details. Identity/background fields map onto Character.background and the Notes details. */
 export interface DraftDetails {
   alignment: string;
   lifestyle: string;

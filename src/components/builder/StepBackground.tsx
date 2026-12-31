@@ -449,7 +449,7 @@ export function StepBackground({ draft, background, onSelect, onChoice, onPatch,
         </div>
       ) : null}
 
-      <BuilderCard title="Character Details" subtitle="These answers fill the Background, Extras, and Notes sections of your sheet.">
+      <BuilderCard title="Character Details" subtitle="These answers fill the Background and Notes sections of your sheet.">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label htmlFor="details-alignment" className="block">
             <span className="sheet-label mb-1 block">Alignment</span>

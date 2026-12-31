@@ -537,6 +537,7 @@ export function sampleCharacter(): Character {
       contacts: 'The Seer; Tobin, a fence in the river market.',
       enemies: 'The frozen thing under the glacier; whoever broke the waystone.',
       other: 'Campaign: The High Pass. DM: ask before the session about the glacier expedition.',
+      creatures: [],
     },
     created_at: now,
     updated_at: now,

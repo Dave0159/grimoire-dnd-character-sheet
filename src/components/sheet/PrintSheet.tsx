@@ -14,7 +14,7 @@ import {
   ordinal,
 } from '@/lib/dnd';
 import { conditionDisplayName, conditionSummary } from '@/lib/conditions';
-import { ACTION_CATEGORY_LABELS, FEATURE_CATEGORY_LABELS, INVENTORY_CATEGORY_LABELS } from '@/lib/items';
+import { ACTION_CATEGORY_LABELS, CREATURE_CATEGORY_LABELS, FEATURE_CATEGORY_LABELS, INVENTORY_CATEGORY_LABELS } from '@/lib/items';
 import type { Character } from '@/lib/types';
 
 function initials(name: string): string {
@@ -59,7 +59,7 @@ const BACKGROUND_LONG: { key: keyof Character['background']; label: string }[] =
   { key: 'backstory', label: 'Backstory' },
 ];
 
-const EXTRAS_FIELDS: { key: keyof Character['extras']; label: string }[] = [
+const NOTE_DETAIL_FIELDS: { key: 'allies' | 'organizations' | 'contacts' | 'enemies' | 'other'; label: string }[] = [
   { key: 'allies', label: 'Allies' },
   { key: 'organizations', label: 'Organizations' },
   { key: 'contacts', label: 'Contacts' },
@@ -483,36 +483,65 @@ export function PrintSheet({ character }: { character: Character }) {
         </Block>
 
         <Block title="Notes">
-          {character.notes.length === 0 ? (
+          {NOTE_DETAIL_FIELDS.every((field) => !character.extras[field.key].trim()) && character.notes.length === 0 ? (
             <None />
           ) : (
-            <div className="space-y-1.5">
-              {character.notes.map((note) => (
-                <article key={note.id} className="break-inside-avoid rounded border border-stone-200 px-2 py-1">
-                  <h3 className="text-[9pt] font-bold text-ink">{note.title || 'Untitled note'}</h3>
-                  {note.body ? (
-                    <p className="mt-0.5 whitespace-pre-line text-[8pt] leading-snug text-ink/75">{note.body}</p>
-                  ) : null}
-                </article>
-              ))}
+            <div className="space-y-2">
+              {NOTE_DETAIL_FIELDS.some((field) => character.extras[field.key].trim()) ? (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[8pt]">
+                  {NOTE_DETAIL_FIELDS.map((field) =>
+                    character.extras[field.key].trim() ? (
+                      <div key={field.key} className={`break-inside-avoid ${field.key === 'other' ? 'col-span-2' : ''}`}>
+                        <dt className="text-[6.5pt] font-bold uppercase tracking-[0.1em] text-ink/50">{field.label}</dt>
+                        <dd className="whitespace-pre-line text-ink/80">{character.extras[field.key]}</dd>
+                      </div>
+                    ) : null,
+                  )}
+                </dl>
+              ) : null}
+              {character.notes.length > 0 ? (
+                <div className="space-y-1.5">
+                  {character.notes.map((note) => (
+                    <article key={note.id} className="break-inside-avoid rounded border border-stone-200 px-2 py-1">
+                      <h3 className="text-[9pt] font-bold text-ink">{note.title || 'Untitled note'}</h3>
+                      {note.body ? (
+                        <p className="mt-0.5 whitespace-pre-line text-[8pt] leading-snug text-ink/75">{note.body}</p>
+                      ) : null}
+                    </article>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
         </Block>
 
         <Block title="Extras">
-          {EXTRAS_FIELDS.every((field) => !character.extras[field.key].trim()) ? (
+          {character.extras.creatures.length === 0 ? (
             <None />
           ) : (
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[8pt]">
-              {EXTRAS_FIELDS.map((field) =>
-                character.extras[field.key].trim() ? (
-                  <div key={field.key} className={`break-inside-avoid ${field.key === 'other' ? 'col-span-2' : ''}`}>
-                    <dt className="text-[6.5pt] font-bold uppercase tracking-[0.1em] text-ink/50">{field.label}</dt>
-                    <dd className="whitespace-pre-line text-ink/80">{character.extras[field.key]}</dd>
-                  </div>
-                ) : null,
-              )}
-            </dl>
+            <div className="space-y-1.5">
+              {character.extras.creatures.map((creature) => {
+                const stats = [
+                  creature.sizeType,
+                  creature.ac ? `AC ${creature.ac}` : '',
+                  creature.hp ? `HP ${creature.hp}` : '',
+                  creature.speed ? `Speed ${creature.speed}` : '',
+                  creature.cr ? `CR ${creature.cr}` : '',
+                ].filter(Boolean);
+                return (
+                  <article key={creature.id} className="break-inside-avoid rounded border border-stone-200 px-2 py-1">
+                    <h3 className="text-[9pt] font-bold text-ink">
+                      {creature.name}
+                      <span className="ml-1 font-normal text-ink/50">· {CREATURE_CATEGORY_LABELS[creature.category]}</span>
+                    </h3>
+                    {stats.length > 0 ? <p className="text-[8pt] text-ink/70">{stats.join(' · ')}</p> : null}
+                    {creature.notes ? (
+                      <p className="mt-0.5 whitespace-pre-line text-[8pt] leading-snug text-ink/75">{creature.notes}</p>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
           )}
         </Block>
       </div>
