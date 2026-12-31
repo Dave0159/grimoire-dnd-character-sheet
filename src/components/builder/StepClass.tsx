@@ -5,7 +5,7 @@ import { Check, ChevronLeft, ChevronRight, Plus, Swords, X } from 'lucide-react'
 import { DndAssetImage } from '@/components/DndAssetImage';
 import { ModalShell } from '@/components/sheet/ModalShell';
 import { assetSrc } from '@/data/dnd/assets';
-import { ABILITY_SHORT, SOURCE_LABELS } from '@/data/dnd/options';
+import { ABILITY_LABELS, ABILITY_SHORT, SOURCE_LABELS } from '@/data/dnd/options';
 import type { ClassOption, Trait } from '@/data/dnd/types';
 import {
   availableClassFeatures,
@@ -39,8 +39,10 @@ interface Props {
   onChoice: (owner: 'class' | 'class2', traitId: string, values: string[]) => void;
   onLevel: (level: number) => void;
   onLevel2: (level: number) => void;
-  /** Toggle an expanded (Xanathar's Guide) feat for the character. */
+  /** Toggle a feat (PHB core, or Xanathar's Guide while Expanded Rules is on) for the character. */
   onToggleFeat: (key: string) => void;
+  /** Set the ability score increase picks of a feat, keyed by feat key (e.g. "2024:actor"). */
+  onFeatChoice: (key: string, values: string[]) => void;
 }
 
 function range(from: number, to: number): number[] {
@@ -245,9 +247,11 @@ export function StepClass({
   onLevel,
   onLevel2,
   onToggleFeat,
+  onFeatChoice,
 }: Props) {
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
+  const [featQuery, setFeatQuery] = useState('');
   const [picker, setPicker] = useState<'main' | 'second' | null>(null);
   const [confirm, setConfirm] = useState<{ klass: ClassOption; second: boolean } | null>(null);
   const hasFirst = !!(draft.classSlug && klass);
@@ -261,7 +265,17 @@ export function StepClass({
   const secondMax = 20 - draft.classLevel;
   // Feats follow the class's edition (second classes always share it).
   const featRuleset = draft.classRuleset ?? draft.ruleset;
-  const feats = availableFeats(featRuleset, draft.settings);
+  const allFeats = availableFeats(featRuleset, draft.settings);
+  const featFilter = featQuery.trim().toLowerCase();
+  const feats = featFilter
+    ? allFeats.filter(
+        (feat) =>
+          feat.name.toLowerCase().includes(featFilter) ||
+          feat.category.toLowerCase().includes(featFilter) ||
+          feat.prerequisite.toLowerCase().includes(featFilter),
+      )
+    : allFeats;
+  const expandedFeatsOn = expandedRulesEnabled(draft.settings, featRuleset);
 
   // Show the picker when no class is chosen, or when the player adds/changes a class by hand.
   const picking: 'main' | 'second' | null = !hasFirst ? 'main' : picker;
@@ -440,43 +454,100 @@ export function StepClass({
         </BuilderCard>
       ) : null}
 
-      {klass && feats.length > 0 ? (
+      {klass ? (
         <BuilderCard
           title="Feats"
-          subtitle={`${featRuleset === '2014' ? '5e' : '5.5e'} Expanded Rules · Xanathar’s Guide to Everything. Take a feat only when the character meets its level and prerequisite.`}
+          subtitle={`PHB ${featRuleset} feats${expandedFeatsOn ? " plus Xanathar’s Guide to Everything" : ''}. Take a feat only when the character meets its level and prerequisite.`}
         >
-          <ul className="space-y-2">
-            {feats.map((feat) => {
-              const key = featKey(feat);
-              const checked = draft.feats.includes(key);
-              return (
-                <li
-                  key={key}
-                  className={`rounded-lg border px-3 py-2.5 ${checked ? 'border-crimson/40 bg-crimson-soft/40' : 'border-stone-200 bg-white'}`}
-                >
-                  <label className="flex cursor-pointer items-start gap-2.5">
-                    <input
-                      id={`builder-feat-${key}`}
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleFeat(key)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-crimson"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
-                        {feat.name}
-                        <span className="rounded-full border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-ink/55">
-                          {feat.category}
+          <div className="mb-3">
+            <SearchBox id="feat-search" value={featQuery} onChange={setFeatQuery} label="Search Feats" placeholder="Search feats…" />
+          </div>
+          {feats.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-stone-300 bg-white/70 px-4 py-4 text-center text-sm text-ink/55">
+              No feats match that search.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {feats.map((feat) => {
+                const key = featKey(feat);
+                const checked = draft.feats.includes(key);
+                const picks = feat.abilityOptions?.length ? feat.abilityPicks ?? 1 : 0;
+                const values = draft.choices[`feat:${key}`] ?? [];
+                const slots = Array.from({ length: picks }, (_, index) => values[index] ?? '');
+                return (
+                  <li
+                    key={key}
+                    className={`rounded-lg border px-3 py-2.5 ${checked ? 'border-crimson/40 bg-crimson-soft/40' : 'border-stone-200 bg-white'}`}
+                  >
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        id={`builder-feat-${key}`}
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleFeat(key)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-crimson"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
+                          {feat.name}
+                          <span className="rounded-full border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-ink/55">
+                            {feat.category}
+                          </span>
+                          {feat.expanded ? (
+                            <span className="rounded-full border border-amber-300/70 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-amber-800">
+                              Expanded
+                            </span>
+                          ) : null}
                         </span>
+                        <span className="mt-0.5 block text-[11px] font-semibold text-ink/50">Prerequisite: {feat.prerequisite}</span>
+                        <span className="mt-1 block text-[12.5px] leading-relaxed text-ink/70">{feat.description}</span>
                       </span>
-                      <span className="mt-0.5 block text-[11px] font-semibold text-ink/50">Prerequisite: {feat.prerequisite}</span>
-                      <span className="mt-1 block text-[12.5px] leading-relaxed text-ink/70">{feat.description}</span>
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+                    </label>
+                    {checked && picks > 0 ? (
+                      <div className="mt-2 grid grid-cols-1 gap-2 border-t border-crimson/10 pt-2 sm:grid-cols-2">
+                        {slots.map((value, slotIndex) => {
+                          const id = `builder-feat-ability-${key}-${slotIndex}`;
+                          const taken = feat.abilityRepeat
+                            ? []
+                            : slots.filter((entry, index) => index !== slotIndex && entry);
+                          return (
+                            <label key={id} htmlFor={id} className="block">
+                              <span className="sheet-label mb-1 block">
+                                {picks > 1 ? `Ability Score Increase ${slotIndex + 1} (+1)` : 'Ability Score Increase (+1)'}
+                              </span>
+                              <select
+                                id={id}
+                                value={value}
+                                onChange={(event) =>
+                                  onFeatChoice(
+                                    key,
+                                    slots.map((entry, index) => (index === slotIndex ? event.target.value : entry)),
+                                  )
+                                }
+                                className="field min-h-9 text-sm"
+                              >
+                                <option value="">— Choose —</option>
+                                {(feat.abilityOptions ?? []).map((ability) => (
+                                  <option key={ability} value={ability} disabled={taken.includes(ability)}>
+                                    {ABILITY_SHORT[ability]} — {ABILITY_LABELS[ability]}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })}
+                        {picks > 1 ? (
+                          <p className="text-[11px] leading-relaxed text-ink/50 sm:col-span-2">
+                            Pick the same ability twice for +2, or two different abilities for +1/+1.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </BuilderCard>
       ) : null}
     </div>

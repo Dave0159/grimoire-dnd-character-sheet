@@ -40,6 +40,7 @@ import { SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/subclasses2024';
 import { XGE_SUBCLASS_FEATURES_2014 } from '../../data/dnd/classes/xge2014';
 import { XGE_SUBCLASS_FEATURES_2024 } from '../../data/dnd/classes/xge2024';
 import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../../data/dnd/feats/xge';
+import { PHB_FEATS, PHB_FEATS_2014, PHB_FEATS_2024 } from '../../data/dnd/feats/phb';
 import { cryptoRandomInt } from '../dice';
 import {
   ABILITIES,
@@ -67,6 +68,7 @@ import type {
 } from '../types';
 import {
   BUILDER_STEPS,
+  type AbilityRollGroup,
   type BackgroundAsiMode,
   type BuilderDraft,
   type BuilderEquipmentState,
@@ -102,9 +104,16 @@ export const DEFAULT_DETAILS: DraftDetails = {
   notes: '',
 };
 
-/** A valid Standard Array layout so the Abilities step always starts complete. */
-export const DEFAULT_STANDARD_ARRAY: Record<AbilityKey, number> = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
-export const DEFAULT_BASE_SCORES: Record<AbilityKey, number> = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
+/** Every ability starts unassigned; the player picks the values on the Abilities step. */
+export const DEFAULT_STANDARD_ARRAY: Record<AbilityKey, number | null> = { str: null, dex: null, con: null, int: null, wis: null, cha: null };
+export const DEFAULT_BASE_SCORES: Record<AbilityKey, number | null> = { str: null, dex: null, con: null, int: null, wis: null, cha: null };
+/** Used only to repair broken stored numbers from older drafts. */
+export const FALLBACK_BASE_SCORES: Record<AbilityKey, number> = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
+
+/** A fresh Manual/Rolled dice group: six unrolled, unassigned cells. */
+export function blankRollGroup(id: string): AbilityRollGroup {
+  return { id, cells: Array.from({ length: 6 }, () => ({ dice: null, assign: null })) };
+}
 
 export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
   return {
@@ -141,6 +150,7 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     abilityMethod: 'standard-array',
     abilityBase: { ...DEFAULT_BASE_SCORES },
     abilityArray: { ...DEFAULT_STANDARD_ARRAY },
+    abilityRollGroups: [],
     abilityOther: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
     abilityOverride: { str: null, dex: null, con: null, int: null, wis: null, cha: null },
     equipment: { classPack: null, backgroundMode: null, items: [], otherPossessions: '', coins: blankCoins() },
@@ -212,6 +222,24 @@ function normalizeInventoryItem(value: unknown): InventoryItem | null {
   };
 }
 
+function normalizeRollGroups(value: unknown): AbilityRollGroup[] {
+  if (!Array.isArray(value)) return [];
+  const groups: AbilityRollGroup[] = [];
+  for (const [index, raw] of value.slice(0, 8).entries()) {
+    if (!isRecord(raw)) continue;
+    const id = text(raw.id) || `group-${index + 1}`;
+    const cellsRaw = Array.isArray(raw.cells) ? raw.cells : [];
+    const cells = Array.from({ length: 6 }, (_, cellIndex) => {
+      const cell = isRecord(cellsRaw[cellIndex]) ? (cellsRaw[cellIndex] as Loose) : {};
+      const diceRaw = Array.isArray(cell.dice) ? cell.dice.slice(0, 4).map((die) => clamp(intOr(die, 1), 1, 6)) : [];
+      const dice = diceRaw.length === 4 ? diceRaw : null;
+      return { dice, assign: normalizeAbilityKey(cell.assign) };
+    });
+    groups.push({ id, cells });
+  }
+  return groups;
+}
+
 /** Merge any stored JSON over a fresh draft. Unknown or broken fields fall back safely. */
 export function normalizeDraft(input: unknown): BuilderDraft {
   const base = blankDraft();
@@ -264,15 +292,22 @@ export function normalizeDraft(input: unknown): BuilderDraft {
   const abilityOther = isRecord(input.abilityOther) ? input.abilityOther : {};
   const abilityOverride = isRecord(input.abilityOverride) ? input.abilityOverride : {};
   for (const key of ABILITY_KEYS) {
-    draft.abilityBase[key] = clamp(intOr(abilityBase[key], DEFAULT_BASE_SCORES[key]), 1, 20);
+    const baseValue = abilityBase[key];
+    const parsedBase = baseValue === null || baseValue === undefined || baseValue === ''
+      ? null
+      : clamp(intOr(baseValue, FALLBACK_BASE_SCORES[key]), 1, 20);
+    draft.abilityBase[key] = draft.abilityMethod === 'point-buy' ? parsedBase ?? POINT_BUY_MIN : parsedBase;
     const arrayValue = abilityArray[key];
-    draft.abilityArray[key] = arrayValue === null || arrayValue === undefined ? null : clamp(intOr(arrayValue, 8), 1, 20);
+    draft.abilityArray[key] = arrayValue === null || arrayValue === undefined || arrayValue === ''
+      ? null
+      : clamp(intOr(arrayValue, 8), 1, 20);
     draft.abilityOther[key] = clamp(intOr(abilityOther[key], 0), -10, 10);
     const overrideValue = abilityOverride[key];
     draft.abilityOverride[key] = overrideValue === null || overrideValue === undefined || overrideValue === ''
       ? null
       : clamp(intOr(overrideValue, 10), 1, 30);
   }
+  draft.abilityRollGroups = normalizeRollGroups(input.abilityRollGroups);
 
   const equipment = isRecord(input.equipment) ? input.equipment : {};
   const classPack = equipment.classPack === 'A' || equipment.classPack === 'B' || equipment.classPack === 'skip' ? equipment.classPack : null;
@@ -544,18 +579,23 @@ export async function draftFromCharacter(character: Character): Promise<BuilderD
     if (entry.klass) fillPicks(entry.owner, entry.klass.features, entry.level);
   }
 
-  // Keep Xanathar feats that already sit on the sheet and turn on their source.
-  // Feats are matched in the character's own edition (both editions share feat names).
+  // Keep PHB and Xanathar feats that already sit on the sheet. Xanathar's Guide feats turn on
+  // their Expanded Rules source. Background origin feats are skipped: the background already
+  // grants them, so matching them again would add a second copy.
   const featEdition = draft.classRuleset ?? draft.ruleset;
   const sheetFeats = new Set(
-    character.features.filter((feature) => feature.category === 'feat').map((feature) => normLabel(feature.name)),
+    character.features
+      .filter((feature) => feature.category === 'feat' && /^(PHB|XGE|Xanathar)/i.test(feature.source))
+      .map((feature) => normLabel(feature.name)),
   );
-  for (const feat of featEdition === '2014' ? XGE_FEATS_2014 : XGE_FEATS_2024) {
+  for (const feat of availableFeats(featEdition, { expanded2024: true, expanded2014: true })) {
     if (!sheetFeats.has(normLabel(feat.name))) continue;
     const key = featKey(feat);
     if (!draft.feats.includes(key)) draft.feats.push(key);
-    if (featEdition === '2014') draft.settings.expanded2014 = true;
-    else draft.settings.expanded2024 = true;
+    if (feat.expanded) {
+      if (featEdition === '2014') draft.settings.expanded2014 = true;
+      else draft.settings.expanded2024 = true;
+    }
   }
 
   return draft;
@@ -648,26 +688,38 @@ export function pointBuyCost(score: number): number | null {
   return POINT_BUY_COSTS[score] ?? null;
 }
 
-export function pointBuySpent(scores: Record<AbilityKey, number>): number | null {
+export function pointBuySpent(scores: Record<AbilityKey, number | null>): number | null {
   let total = 0;
   for (const key of ABILITY_KEYS) {
-    const cost = pointBuyCost(scores[key]);
+    const cost = pointBuyCost(scores[key] ?? POINT_BUY_MIN);
     if (cost === null) return null;
     total += cost;
   }
   return total;
 }
 
-export function pointBuyRemaining(scores: Record<AbilityKey, number>): number {
+export function pointBuyRemaining(scores: Record<AbilityKey, number | null>): number {
   const spent = pointBuySpent(scores);
   return spent === null ? 0 : 27 - spent;
 }
 
+export interface DiceRollResult {
+  /** The four d6 results, in roll order. */
+  dice: number[];
+  /** Sum of the three highest dice (4d6 drop lowest). */
+  total: number;
+}
+
+/** Roll 4d6 and drop the lowest die, keeping the four dice for display. */
+export function roll4d6Dice(random: (maxExclusive: number) => number = cryptoRandomInt): DiceRollResult {
+  const dice = [random(6) + 1, random(6) + 1, random(6) + 1, random(6) + 1];
+  const lowest = Math.min(...dice);
+  return { dice, total: dice.reduce((sum, value) => sum + value, 0) - lowest };
+}
+
 /** 4d6 drop the lowest, using the same unbiased crypto source as the dice roller. */
 export function roll4d6DropLowest(random: (maxExclusive: number) => number = cryptoRandomInt): number {
-  const rolls = [random(6) + 1, random(6) + 1, random(6) + 1, random(6) + 1];
-  const lowest = Math.min(...rolls);
-  return rolls.reduce((sum, value) => sum + value, 0) - lowest;
+  return roll4d6Dice(random).total;
 }
 
 /** Apply 2014-style ASI picks: fixed bonuses plus `picks` blocks of flat increases. */
@@ -748,16 +800,43 @@ export function backgroundAbilityBonuses(
 export interface AbilityRow {
   key: AbilityKey;
   label: string;
-  base: number;
+  /** null = not assigned yet (the UI shows "--" and the total is null). */
+  base: number | null;
   species: number;
   background: number;
+  feat: number;
   other: number;
   override: number | null;
-  total: number;
-  modifier: number;
+  total: number | null;
+  modifier: number | null;
 }
 
-/** Final ability rows: base + species + background + other, with the optional override on top. */
+/** How many +1 ability picks a feat grants (0 when the feat has no ability increase). */
+export function featAbilityPicks(feat: FeatOption): number {
+  if (!feat.abilityOptions?.length) return 0;
+  return feat.abilityPicks ?? 1;
+}
+
+/** Ability score increases granted by the selected feats (PHB core + enabled expanded feats). */
+export function featAbilityBonuses(
+  draft: Pick<BuilderDraft, 'feats' | 'choices' | 'settings'>,
+): Partial<Record<AbilityKey, number>> {
+  const bonus: Partial<Record<AbilityKey, number>> = {};
+  for (const feat of selectedFeats(draft.feats)) {
+    if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    const picks = featAbilityPicks(feat);
+    if (picks === 0) continue;
+    const values = draft.choices[`feat:${featKey(feat)}`] ?? [];
+    for (let index = 0; index < picks; index += 1) {
+      const ability = values[index];
+      if (!ability || !feat.abilityOptions?.includes(ability as AbilityKey)) continue;
+      bonus[ability as AbilityKey] = (bonus[ability as AbilityKey] ?? 0) + 1;
+    }
+  }
+  return bonus;
+}
+
+/** Final ability rows: base + species + background + feat + other, with the optional override on top. */
 export function abilityBreakdown(
   draft: BuilderDraft,
   species: SpeciesOption | null,
@@ -765,33 +844,38 @@ export function abilityBreakdown(
 ): Record<AbilityKey, AbilityRow> {
   const speciesBonus = speciesAbilityBonuses(draft, species);
   const backgroundBonus = backgroundAbilityBonuses(draft, background);
+  const featBonus = featAbilityBonuses(draft);
   const rows = {} as Record<AbilityKey, AbilityRow>;
   for (const ability of ABILITIES) {
     const key = ability.key;
-    const base = draft.abilityMethod === 'standard-array' ? draft.abilityArray[key] ?? 0 : draft.abilityBase[key];
+    const base = draft.abilityMethod === 'standard-array' ? draft.abilityArray[key] ?? null : draft.abilityBase[key] ?? null;
     const other = draft.abilityOther[key] ?? 0;
     const override = draft.abilityOverride[key];
-    const computed = base + (speciesBonus[key] ?? 0) + (backgroundBonus[key] ?? 0) + other;
-    const total = clamp(override ?? computed, 1, 30);
+    const computed =
+      base === null
+        ? null
+        : base + (speciesBonus[key] ?? 0) + (backgroundBonus[key] ?? 0) + (featBonus[key] ?? 0) + other;
+    const total = override !== null ? clamp(override, 1, 30) : computed === null ? null : clamp(computed, 1, 30);
     rows[key] = {
       key,
       label: ability.label,
       base,
       species: speciesBonus[key] ?? 0,
       background: backgroundBonus[key] ?? 0,
+      feat: featBonus[key] ?? 0,
       other,
       override,
       total,
-      modifier: abilityModifier(total),
+      modifier: total === null ? null : abilityModifier(total),
     };
   }
   return rows;
 }
 
-/** Clamp scores to the Point Buy range, keeping the first ability at 8 minimum. */
-export function clampPointBuyScores(scores: Record<AbilityKey, number>): Record<AbilityKey, number> {
-  const next = { ...scores };
-  for (const key of ABILITY_KEYS) next[key] = clamp(next[key], POINT_BUY_MIN, POINT_BUY_MAX);
+/** Clamp scores to the Point Buy range; unassigned scores become the 8 minimum. */
+export function clampPointBuyScores(scores: Record<AbilityKey, number | null>): Record<AbilityKey, number> {
+  const next = {} as Record<AbilityKey, number>;
+  for (const key of ABILITY_KEYS) next[key] = clamp(scores[key] ?? POINT_BUY_MIN, POINT_BUY_MIN, POINT_BUY_MAX);
   return next;
 }
 
@@ -954,10 +1038,11 @@ export function expandedRulesEnabled(settings: BuilderSettings | undefined, rule
   return ruleset === '2024' ? settings.expanded2024 : settings.expanded2014;
 }
 
-/** Expanded feats for an edition. Empty while that edition's Expanded Rules source is off. */
+/** Feats for an edition: PHB core feats, plus Xanathar's Guide feats while Expanded Rules is on. */
 export function availableFeats(ruleset: Ruleset, settings: BuilderSettings | undefined): FeatOption[] {
-  if (!expandedRulesEnabled(settings, ruleset)) return [];
-  return ruleset === '2024' ? XGE_FEATS_2024 : XGE_FEATS_2014;
+  const core = PHB_FEATS[ruleset] ?? [];
+  if (!expandedRulesEnabled(settings, ruleset)) return [...core];
+  return [...core, ...(ruleset === '2024' ? XGE_FEATS_2024 : XGE_FEATS_2014)];
 }
 
 /** Stable key used in BuilderDraft.feats. */
@@ -965,10 +1050,17 @@ export function featKey(feat: FeatOption): string {
   return `${feat.ruleset}:${feat.id}`;
 }
 
+/** True when the key belongs to a PHB core feat (always available, not gated by Settings). */
+export function isCoreFeat(key: string): boolean {
+  return [...PHB_FEATS_2014, ...PHB_FEATS_2024].some((feat) => featKey(feat) === key);
+}
+
 /** Resolve picked feat keys to their feat data (unknown keys are ignored). */
 export function selectedFeats(keys: string[] | undefined): FeatOption[] {
   const wanted = new Set(keys ?? []);
-  return [...XGE_FEATS_2014, ...XGE_FEATS_2024].filter((feat) => wanted.has(featKey(feat)));
+  return [...PHB_FEATS_2014, ...PHB_FEATS_2024, ...XGE_FEATS_2014, ...XGE_FEATS_2024].filter((feat) =>
+    wanted.has(featKey(feat)),
+  );
 }
 
 /** Drop expanded (Xanathar's Guide) options from a trait while its source is off. */
@@ -1111,21 +1203,23 @@ export function draftIssues(draft: BuilderDraft, catalog: BuilderCatalog): Build
     }
   }
 
-  // 4. Abilities
+  // 4. Abilities: unassigned scores are allowed, so the sheet can be viewed at any time.
   if (draft.abilityMethod === 'standard-array') {
-    const used = ABILITY_KEYS.map((key) => draft.abilityArray[key]);
-    const pool: number[] = [...STANDARD_ARRAY];
-    const valid = used.every((value) => value !== null && pool.includes(value)) &&
-      [...pool].sort((a, b) => a - b).join(',') === used.map((value) => value ?? -1).sort((a, b) => a - b).join(',');
-    if (!valid) issues.abilities.push('Standard Array: assign all six values (15, 14, 13, 12, 10, 8) once each.');
+    const used = ABILITY_KEYS.map((key) => draft.abilityArray[key]).filter((value): value is number => value !== null);
+    const valid =
+      used.every((value) => (STANDARD_ARRAY as readonly number[]).includes(value)) && new Set(used).size === used.length;
+    if (!valid) issues.abilities.push('Standard Array: use each value (15, 14, 13, 12, 10, 8) at most once.');
   } else if (draft.abilityMethod === 'manual') {
-    if (ABILITY_KEYS.some((key) => draft.abilityBase[key] < 1 || draft.abilityBase[key] > 20)) {
+    if (ABILITY_KEYS.some((key) => {
+      const value = draft.abilityBase[key];
+      return value !== null && (value < 1 || value > 20);
+    })) {
       issues.abilities.push('Manual scores must be between 1 and 20.');
     }
   } else {
     const spent = pointBuySpent(draft.abilityBase);
     if (spent === null) issues.abilities.push('Point Buy scores must stay between 8 and 15.');
-    else if (spent !== 27) issues.abilities.push(`Point Buy: spend all 27 points (${27 - spent} left).`);
+    else if (spent > 27) issues.abilities.push('Point Buy: spend at most 27 points.');
   }
   if (Object.values(draft.abilityOverride).some((value) => value !== null && (value < 1 || value > 30))) {
     issues.abilities.push('Override scores must be between 1 and 30.');
@@ -1360,6 +1454,21 @@ function joinParts(values: (string | undefined | null)[], separator = ', '): str
   return parts.join(separator);
 }
 
+/** Short text for the ability picks of a feat, e.g. "STR +2" or "STR +1, CON +1". */
+function featIncreaseSummary(feat: FeatOption, draft: Pick<BuilderDraft, 'choices'>): string {
+  const picks = featAbilityPicks(feat);
+  if (picks === 0) return '';
+  const values = (draft.choices[`feat:${featKey(feat)}`] ?? []).slice(0, picks);
+  const counts = new Map<AbilityKey, number>();
+  for (const value of values) {
+    if (!value || !feat.abilityOptions?.includes(value as AbilityKey)) continue;
+    counts.set(value as AbilityKey, (counts.get(value as AbilityKey) ?? 0) + 1);
+  }
+  if (counts.size === 0) return '';
+  const parts = [...counts.entries()].map(([key, count]) => `${key.toUpperCase()} +${count}`);
+  return `\n\nAbility Score Increase: ${parts.join(', ')}.`;
+}
+
 /**
  * Map the finished draft onto a full Character sheet.
  * The base character keeps its id, share token/settings, owner, created_at, and portrait_url.
@@ -1378,7 +1487,8 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   const abilities = abilityBreakdown(draft, species, background);
   const abilityScores = ABILITY_KEYS.reduce(
     (acc, key) => {
-      acc[key] = abilities[key].total;
+      // Unassigned scores fall back to 10 so the sheet stays usable.
+      acc[key] = abilities[key].total ?? 10;
       return acc;
     },
     {} as Record<AbilityKey, number>,
@@ -1484,7 +1594,7 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   const coins = normalizeCoins(draft.equipment.coins);
 
   // Armor class: best worn armor (if any) + shield, otherwise 10 + DEX.
-  const dexMod = abilities.dex.modifier;
+  const dexMod = abilities.dex.modifier ?? 0;
   let ac = 10 + dexMod;
   if (klass && draft.equipment.classPack === 'A') {
     const resolved = [
@@ -1502,7 +1612,7 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
   // Hit points: max Hit Die at level 1, average (die/2 + 1) per level after, + CON each level.
   // With a second class, levels in that class always use the average roll.
   const hitDie = klass?.hitDie ?? 8;
-  const conMod = abilities.con.modifier;
+  const conMod = abilities.con.modifier ?? 0;
   let maxHp = Math.max(1, hitDie + conMod);
   for (let lvl = 2; lvl <= firstLevel; lvl += 1) maxHp += Math.max(1, Math.floor(hitDie / 2) + 1 + conMod);
   if (hasSecond && klass2) {
@@ -1591,15 +1701,16 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
       );
     }
   }
-  // Expanded feats picked in the builder (Xanathar's Guide to Everything).
+  // Feats picked in the builder: PHB core feats, plus Xanathar's Guide feats while that source is on.
   for (const feat of selectedFeats(draft.feats)) {
-    if (!expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    const prerequisite = feat.prerequisite && !/^none$/i.test(feat.prerequisite) ? `\n\nPrerequisite: ${feat.prerequisite}` : '';
     features.push({
       id: uid(),
       name: feat.name,
       category: 'feat',
       source: feat.source,
-      description: feat.prerequisite ? `${feat.description}\n\nPrerequisite: ${feat.prerequisite}` : feat.description,
+      description: `${feat.description}${featIncreaseSummary(feat, draft)}${prerequisite}`,
       uses: null,
       tags: [feat.category],
     });

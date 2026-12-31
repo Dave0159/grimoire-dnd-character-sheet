@@ -76,19 +76,27 @@ export interface Trait {
   uses?: { max: number; used: number; recharge: 'short' | 'long' } | null;
 }
 
-/** A selectable feat from an expanded source (Xanathar's Guide to Everything). */
+/** A selectable feat from the PHB or an expanded source (Xanathar's Guide to Everything). */
 export interface FeatOption {
   id: string;
   name: string;
   ruleset: Ruleset;
-  /** Short source label shown on cards, e.g. "XGE 2024". */
+  /** Short source label shown on cards, e.g. "PHB 2024" or "XGE 2024". */
   source: string;
-  /** "General" (2024) or "Racial" (2014). */
+  /** "Origin", "General", "Fighting Style", "Epic Boon" (2024) or "General" / "Racial" (2014). */
   category: string;
   prerequisite: string;
   description: string;
-  /** Abilities this feat can increase by 1. Empty when the feat has no increase. */
+  /** Abilities this feat can increase by 1 each pick. Empty when the feat has no increase. */
   abilityOptions?: AbilityKey[];
+  /** How many +1 picks the feat grants. Defaults to 1 when abilityOptions is set. */
+  abilityPicks?: number;
+  /** True when the same ability may be picked twice (Ability Score Improvement: +2 or +1/+1). */
+  abilityRepeat?: boolean;
+  /** Highest score the increase can reach. Defaults to 20 (Epic Boons use 30). */
+  abilityCap?: number;
+  /** True for Xanathar's Guide (expanded) feats; gated by the Expanded Rules setting. */
+  expanded?: boolean;
 }
 
 export interface SpeciesOption {

@@ -303,3 +303,7 @@ export const XGE_FEATS_2014: FeatOption[] = [
     description: 'You learn one Druid cantrip of your choice. You also learn the Longstrider and Pass without Trace spells, each of which you can cast once without a spell slot, regaining both uses when you finish a long rest. Wisdom is your spellcasting ability for all three spells.',
   },
 ];
+
+// Xanathar's Guide feats are expanded rules content: the builder shows them only while the
+// matching Expanded Rules source is on.
+for (const feat of [...XGE_FEATS_2024, ...XGE_FEATS_2014]) feat.expanded = true;

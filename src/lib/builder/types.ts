@@ -8,7 +8,21 @@ import type { AbilityKey, Coins, InventoryItem, Ruleset } from '../types';
 export type BuilderStepId = 'species' | 'background' | 'class' | 'abilities' | 'equipment' | 'next';
 
 /** Owner of a manual choice. "class2" is the optional second (multiclass) class. */
-export type ChoiceOwner = 'species' | 'background' | 'class' | 'class2';
+export type ChoiceOwner = 'species' | 'background' | 'class' | 'class2' | 'feat';
+
+/** One rolled cell of a Manual/Rolled dice group: four d6 dice and the ability it is assigned to. */
+export interface AbilityRollCell {
+  /** The four d6 results (null until rolled). */
+  dice: number[] | null;
+  /** Ability this rolled total is assigned to (null until assigned). */
+  assign: AbilityKey | null;
+}
+
+/** One "Dice Roll Group" in the Manual/Rolled method: six cells, one per rolled score. */
+export interface AbilityRollGroup {
+  id: string;
+  cells: AbilityRollCell[];
+}
 
 export interface BuilderStepDef {
   id: BuilderStepId;
@@ -116,10 +130,12 @@ export interface BuilderDraft {
   details: DraftDetails;
   classLevel: number;
   abilityMethod: 'standard-array' | 'manual' | 'point-buy';
-  /** Base scores for Manual/Rolled and Point Buy. */
-  abilityBase: Record<AbilityKey, number>;
-  /** Standard Array assignment (each pool value is used once). */
+  /** Base scores for Manual/Rolled and Point Buy. null = not assigned yet. */
+  abilityBase: Record<AbilityKey, number | null>;
+  /** Standard Array assignment (each pool value is used once). null = not assigned yet. */
   abilityArray: Record<AbilityKey, number | null>;
+  /** Manual/Rolled dice groups (each group rolls six scores, then assigns them to abilities). */
+  abilityRollGroups: AbilityRollGroup[];
   /** Optional flat "Other Modifier" per ability. */
   abilityOther: Record<AbilityKey, number>;
   /** Optional final "Override Score" per ability. */

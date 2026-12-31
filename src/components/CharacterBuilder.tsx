@@ -20,6 +20,7 @@ import {
   draftFromCharacter,
   draftIssues,
   expandedRulesEnabled,
+  isCoreFeat,
   loadDraftCatalog,
   recommendedEquipmentCoins,
   stepComplete,
@@ -319,8 +320,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
     setDraft((previous) => {
       if (!previous) return previous;
       const settings: BuilderSettings = { ...previous.settings, ...partial };
-      // A source that is turned off drops its picked feats. A picked subclass stays.
+      // A source that is turned off drops its expanded feats; PHB core feats and subclasses stay.
       const feats = previous.feats.filter((key) => {
+        if (isCoreFeat(key)) return true;
         const ruleset = key.startsWith('2014:') ? '2014' : '2024';
         return expandedRulesEnabled(settings, ruleset);
       });
@@ -331,10 +333,12 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
   function toggleFeat(key: string) {
     setDraft((previous) => {
       if (!previous) return previous;
-      const feats = previous.feats.includes(key)
-        ? previous.feats.filter((entry) => entry !== key)
-        : [...previous.feats, key];
-      return { ...previous, feats };
+      const checked = previous.feats.includes(key);
+      const feats = checked ? previous.feats.filter((entry) => entry !== key) : [...previous.feats, key];
+      // Removing a feat also clears its ability score increase picks.
+      const choices = { ...previous.choices };
+      if (checked) delete choices[`feat:${key}`];
+      return { ...previous, feats, choices };
     });
   }
 
@@ -746,6 +750,7 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onLevel={setClassLevel}
               onLevel2={setSecondClassLevel}
               onToggleFeat={toggleFeat}
+              onFeatChoice={(key, values) => setChoice('feat', key, values)}
             />
           ) : null}
           {stepIndex === 3 ? (

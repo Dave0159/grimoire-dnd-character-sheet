@@ -17,6 +17,7 @@ import { BACKGROUNDS_2024, customBackground } from '../src/data/dnd/backgrounds/
 import { BACKGROUNDS_2014 } from '../src/data/dnd/backgrounds/phb2014';
 import { SPECIES_2024 } from '../src/data/dnd/species/phb2024';
 import { XGE_FEATS_2014, XGE_FEATS_2024 } from '../src/data/dnd/feats/xge';
+import { PHB_FEATS_2014, PHB_FEATS_2024 } from '../src/data/dnd/feats/phb';
 import {
   abilityBreakdown,
   availableClassFeatures,
@@ -112,6 +113,7 @@ function completeHillDwarfCleric2014(): BuilderDraft {
     'class:divine-domain': ['Life'],
   };
   draft.classLevel = 1;
+  draft.abilityArray = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
   draft.equipment.classPack = 'A';
   // Cleric pack A 15 GP + Acolyte 15 GP.
   draft.equipment.coins = { cp: 0, sp: 0, ep: 0, gp: 30, pp: 0 };
@@ -331,7 +333,10 @@ test('ability breakdown applies 2014 species increases including subrace and Hal
 
 test('standard array and override scores feed the final total', () => {
   const draft = blankDraft('2024');
-  assert.deepEqual(draft.abilityArray, { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 });
+  // The Standard Array starts unassigned: no ability gets a value before the player picks one.
+  assert.deepEqual(draft.abilityArray, { str: null, dex: null, con: null, int: null, wis: null, cha: null });
+  assert.equal(abilityBreakdown(draft, null, null).str.total, null, 'unassigned abilities have no total');
+  draft.abilityArray = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
   draft.abilityOther = { str: 1, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
   draft.abilityOverride = { str: null, dex: null, con: 18, int: null, wis: null, cha: 3 };
   const rows = abilityBreakdown(draft, null, null);
@@ -421,9 +426,11 @@ test('draftIssues validates each ability method', () => {
     klass: CLASSES_2024.find((entry) => entry.slug === 'fighter')!,
     equipment: null,
   };
-  // Point buy must spend all 27 points.
+  // Point buy cannot spend more than 27 points; unspent points are allowed.
   draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 10, cha: 8 };
-  assert.match(draftIssues(draft, base).abilities.join(' '), /spend all 27 points \(2 left\)/i);
+  assert.deepEqual(draftIssues(draft, base).abilities, [], 'unspent points do not block the sheet');
+  draft.abilityBase = { str: 15, dex: 15, con: 15, int: 15, wis: 8, cha: 8 };
+  assert.match(draftIssues(draft, base).abilities.join(' '), /at most 27 points/i);
   draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
   assert.deepEqual(draftIssues(draft, base).abilities, []);
   draft.abilityBase = { ...draft.abilityBase, str: 16 };
@@ -436,9 +443,11 @@ test('draftIssues validates each ability method', () => {
   draft.abilityBase = { ...draft.abilityBase, cha: 21 };
   assert.match(draftIssues(draft, base).abilities.join(' '), /between 1 and 20/i);
 
-  // Standard Array needs each pool value exactly once.
+  // Standard Array allows unassigned values, but no value may be used twice.
   draft.abilityMethod = 'standard-array';
   assert.deepEqual(draftIssues(draft, base).abilities, []);
+  draft.abilityArray = { str: null, dex: null, con: null, int: null, wis: null, cha: null };
+  assert.deepEqual(draftIssues(draft, base).abilities, [], 'unassigned standard array does not block the sheet');
   draft.abilityArray = { str: 15, dex: 15, con: 13, int: 12, wis: 10, cha: 8 };
   assert.match(draftIssues(draft, base).abilities.join(' '), /Standard Array/i);
 });
@@ -1092,11 +1101,13 @@ test('Xanathar 2014 subclasses: all 31 load with their own levels', () => {
 test('expanded rules setting gates Xanathar options and feats', () => {
   const off = blankDraft('2024');
   assert.equal(expandedRulesEnabled(off.settings, '2024'), false);
-  assert.deepEqual(availableFeats('2024', off.settings), []);
-  assert.deepEqual(availableFeats('2014', { expanded2024: true, expanded2014: false }), []);
+  // PHB core feats are always available; Xanathar's Guide feats need Expanded Rules.
+  assert.equal(availableFeats('2024', off.settings).length, PHB_FEATS_2024.length);
+  assert.equal(availableFeats('2024', off.settings).some((feat) => feat.expanded), false);
+  assert.equal(availableFeats('2014', { expanded2024: true, expanded2014: false }).some((feat) => feat.expanded), false);
   off.settings.expanded2024 = true;
-  assert.equal(availableFeats('2024', off.settings).length, 15);
-  assert.equal(availableFeats('2014', off.settings).length, 0);
+  assert.equal(availableFeats('2024', off.settings).length, PHB_FEATS_2024.length + 15);
+  assert.equal(availableFeats('2014', off.settings).filter((feat) => feat.expanded).length, 0);
   assert.equal(XGE_FEATS_2024.length, 15);
   assert.equal(XGE_FEATS_2014.length, 15);
   assert.ok(XGE_FEATS_2024.every((feat) => /level 4\+/i.test(feat.prerequisite)));
@@ -1149,4 +1160,21 @@ test('picked Xanathar feats reach the sheet and round-trip through draftFromChar
   assert.deepEqual(importedDraft.choices['class:martial-archetype'], ['Arcane Archer']);
   assert.deepEqual(importedDraft.feats, ['2014:dwarven-fortitude']);
   assert.deepEqual(selectedFeats(importedDraft.feats).map(featKey), ['2014:dwarven-fortitude']);
+});
+
+test('PHB feats: Ability Score Improvement applies its ability picks to the total', async () => {
+  const draft = completeDwarfFighter2024();
+  draft.feats = ['2024:ability-score-improvement'];
+  draft.choices['feat:2024:ability-score-improvement'] = ['str', 'str'];
+  const catalog = await loadDraftCatalog(draft);
+  const rows = abilityBreakdown(draft, catalog.species, catalog.background);
+  // STR base 15 + Soldier background +2 + Ability Score Improvement +2 = 19.
+  assert.equal(rows.str.feat, 2);
+  assert.equal(rows.str.total, 19);
+  const sheet = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  const feat = sheet.features.find((feature) => feature.name === 'Ability Score Improvement');
+  assert.ok(feat);
+  assert.equal(feat.source, 'PHB 2024');
+  assert.match(feat.description, /Ability Score Increase: STR \+2/);
+  assert.ok(PHB_FEATS_2014.some((entry) => entry.name === 'Resilient'));
 });

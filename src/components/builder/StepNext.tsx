@@ -48,7 +48,7 @@ function stepSummary(step: BuilderStepId, draft: BuilderDraft, catalog: BuilderC
   if (step === 'abilities') {
     const rows = abilityBreakdown(draft, species, background);
     const method = ABILITY_METHODS.find((entry) => entry.value === draft.abilityMethod)?.label ?? draft.abilityMethod;
-    return `${method} · ${ABILITY_KEYS.map((key) => `${ABILITY_SHORT[key]} ${rows[key].total} (${formatMod(rows[key].modifier)})`).join(', ')}`;
+    return `${method} · ${ABILITY_KEYS.map((key) => `${ABILITY_SHORT[key]} ${rows[key].total ?? '--'}${rows[key].modifier !== null ? ` (${formatMod(rows[key].modifier)})` : ''}`).join(', ')}`;
   }
   if (step === 'equipment') {
     const items = draftInventoryItems(draft, background, klass, catalog.equipment);
