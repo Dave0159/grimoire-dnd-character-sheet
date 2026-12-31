@@ -408,8 +408,12 @@ function demoWriteSpells(spells: SpellLibraryEntry[]): void {
 }
 
 async function builtinSpellLibrary(): Promise<SpellLibraryEntry[]> {
-  // Loaded on demand so the PHB list stays out of the first page bundle.
-  const data = (await import('../data/phb-spells.json')).default as unknown;
+  // Loaded on demand so the spell lists stay out of the first page bundle.
+  const [phb, xge] = await Promise.all([
+    import('../data/phb-spells.json'),
+    import('../data/xge-spells.json'),
+  ]);
+  const data = [...(phb.default as unknown[]), ...(xge.default as unknown[])];
   return normalizeLibraryList(data);
 }
 

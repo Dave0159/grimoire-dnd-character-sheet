@@ -44,8 +44,13 @@ import {
   roll4d6DropLowest,
   selectedFeats,
   speciesAbilityBonuses,
+  spellGrantSpecs,
   usesFromText,
 } from '../src/lib/builder/logic';
+import { spellFromLibrary, spellPickerEntries } from '../src/lib/builder/spells';
+import { normalizeLibraryList } from '../src/lib/spell-library';
+import phbSpellsJson from '../src/data/phb-spells.json';
+import xgeSpellsJson from '../src/data/xge-spells.json';
 import { backgroundGrantsFor } from '../src/lib/backgroundGrants';
 import { blankCharacter, normalizeCharacter } from '../src/lib/dnd';
 import type { BuilderDraft } from '../src/lib/builder/types';
@@ -1247,4 +1252,134 @@ test('Background tab shows grants and the Extras tab stores a creature list', as
   const roundTripped = normalizeCharacter(JSON.parse(JSON.stringify(character)));
   assert.deepEqual(roundTripped.extras.creatures, character.extras.creatures);
   assert.equal(roundTripped.extras.allies, 'Order of the Silver Anvil');
+});
+
+test('Xanathar spell list is in the library for 2024 and 2014', () => {
+  const entries = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
+  const names2024 = new Set(entries.filter((entry) => entry.version === '2024').map((entry) => entry.name));
+  const names2014 = new Set(entries.filter((entry) => entry.version === '2014').map((entry) => entry.name));
+  for (const name of ['Absorb Elements', 'Zephyr Strike', 'Toll the Dead', 'Wall of Sand', 'Investiture of Flame']) {
+    assert.ok(names2024.has(name), `2024 list has ${name}`);
+    assert.ok(names2014.has(name), `2014 list has ${name}`);
+  }
+  for (const name of ['Charm Monster', 'Ice Knife', "Dragon's Breath", 'Mind Spike', 'Vitriolic Sphere']) {
+    assert.ok(names2014.has(name), `2014 list has ${name}`);
+    assert.ok(names2024.has(name), `2024 list has ${name}`);
+  }
+  assert.equal(entries.filter((entry) => entry.version === '2014').length, 95);
+  assert.equal(entries.filter((entry) => entry.version === '2024' && entry.id.startsWith('xge:')).length, 90);
+  const xge2014 = entries.find((entry) => entry.id === 'xge:2014_toll-the-dead')!;
+  assert.deepEqual(xge2014.classes, ['Cleric', 'Warlock', 'Wizard']);
+  assert.equal(xge2014.level, 0);
+  assert.equal(xge2014.roll, 'save');
+  assert.equal(xge2014.modifiers[0]?.dieType, 'd8');
+});
+
+test('Builder spell picks: Sage Magic Initiate (Wizard) offers Wizard spells and fills the sheet', async () => {
+  const draft = blankDraft('2024');
+  draft.name = 'Zuldrak';
+  draft.speciesSlug = 'goliath';
+  draft.backgroundSlug = 'sage';
+  draft.classSlug = 'fighter';
+  draft.classLevel = 1;
+  draft.choices = {
+    'class:skill-proficiencies': ['athletics', 'perception'],
+    'class:fighting-style': ['Defense'],
+    'class:weapon-mastery': ['Greatsword', 'Flail', 'Longsword'],
+  };
+  draft.backgroundAsiMode = '+1/+1/+1';
+  draft.abilityMethod = 'point-buy';
+  draft.abilityBase = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+  draft.equipment.classPack = 'A';
+  draft.equipment.backgroundMode = 'equipment';
+  const catalog = await loadDraftCatalog(draft);
+  const specs = spellGrantSpecs(draft, catalog);
+  assert.equal(specs.some((spec) => spec.key === 'class:spellcasting'), false, 'Fighter has no class spell list');
+  const sageSpec = specs.find((spec) => spec.key === 'background:origin-feat')!;
+  assert.ok(sageSpec, 'Sage grants Magic Initiate (Wizard) spells');
+  assert.equal(sageSpec.className, 'Wizard');
+  assert.equal(sageSpec.cantripCount, 2);
+  assert.equal(sageSpec.leveledCount, 1);
+  assert.equal(sageSpec.freeCastLeveled, true);
+
+  const library = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
+  const cantrips = spellPickerEntries(library, 'Wizard', '2024', 0);
+  const level1 = spellPickerEntries(library, 'Wizard', '2024', 1);
+  assert.ok(cantrips.some((entry) => entry.name === 'Fire Bolt'));
+  assert.ok(cantrips.some((entry) => entry.name === 'Ray of Frost'));
+  assert.ok(cantrips.some((entry) => entry.name === 'Toll the Dead'), 'Xanathar cantrip is offered for 2024');
+  assert.ok(cantrips.every((entry) => entry.classes.includes('Wizard')));
+  assert.ok(level1.some((entry) => entry.name === 'Shield'));
+  assert.ok(level1.some((entry) => entry.name === 'Absorb Elements' && entry.version === '2024'));
+  assert.equal(level1.filter((entry) => entry.name === 'Absorb Elements').length, 1, 'one row per spell name');
+
+  const fireBolt = cantrips.find((entry) => entry.name === 'Fire Bolt')!;
+  const rayOfFrost = cantrips.find((entry) => entry.name === 'Ray of Frost')!;
+  const shield = level1.find((entry) => entry.name === 'Shield')!;
+  draft.spellPicks['background:origin-feat'] = [
+    spellFromLibrary(fireBolt, sageSpec, '2024'),
+    spellFromLibrary(rayOfFrost, sageSpec, '2024'),
+    spellFromLibrary(shield, sageSpec, '2024'),
+  ];
+  // Draft save/load keeps the chosen spells.
+  const normalized = normalizeDraft(JSON.parse(JSON.stringify(draft)));
+  assert.equal(normalized.spellPicks['background:origin-feat'].length, 3);
+
+  const character = buildCharacterFromDraft(blankCharacter(), draft, catalog, NOW);
+  assert.deepEqual(character.spells.items.map((spell) => spell.name).sort(), ['Fire Bolt', 'Ray of Frost', 'Shield']);
+  const shieldSpell = character.spells.items.find((spell) => spell.name === 'Shield')!;
+  assert.equal(shieldSpell.freeCast, true, 'Magic Initiate level 1 spell is cast once per Long Rest free');
+  assert.equal(shieldSpell.source, 'Magic Initiate (Wizard)');
+  assert.equal(character.spells.items.find((spell) => spell.name === 'Fire Bolt')!.freeCast, false);
+  assert.equal(character.spells.ability, 'int', 'spellcasting ability follows the Magic Initiate list');
+});
+
+test('Builder spell picks: class Spellcasting and 2014 Magic Initiate choose their class list', async () => {
+  const draft = blankDraft('2024');
+  draft.name = 'Apprentice';
+  draft.speciesSlug = 'human';
+  draft.backgroundSlug = 'soldier';
+  draft.classSlug = 'wizard';
+  draft.classLevel = 1;
+  draft.choices = { 'species:versatile': ['Magic Initiate'] };
+  const catalog = await loadDraftCatalog(draft);
+  const specs = spellGrantSpecs(draft, catalog);
+  const wizardSpec = specs.find((spec) => spec.key === 'class:spellcasting')!;
+  assert.ok(wizardSpec, 'Wizard Spellcasting offers its spell list');
+  assert.equal(wizardSpec.className, 'Wizard');
+  assert.equal(wizardSpec.cantripCount, 3);
+  assert.equal(wizardSpec.leveledCount, 6);
+  assert.equal(wizardSpec.ruleset, '2024');
+  const versatileSpec = specs.find((spec) => spec.key === 'species:versatile')!;
+  assert.ok(versatileSpec, 'Human Versatile Magic Initiate offers a class choice');
+  assert.equal(versatileSpec.className, null);
+  assert.deepEqual(versatileSpec.classOptions, ['Cleric', 'Druid', 'Wizard']);
+
+  // 2014 Magic Initiate (general feat) lets the player pick any caster list, and XGE 2014 is used for 2014 picks.
+  const draft2014 = blankDraft('2014');
+  draft2014.name = 'Old Mage';
+  draft2014.speciesSlug = 'human';
+  draft2014.backgroundSlug = 'acolyte';
+  draft2014.classSlug = 'fighter';
+  draft2014.classLevel = 4;
+  draft2014.choices = { 'class:ability-score-improvement-4': ['2014:magic-initiate'] };
+  const catalog2014 = await loadDraftCatalog(draft2014);
+  const spec2014 = spellGrantSpecs(draft2014, catalog2014).find((spec) => spec.key.startsWith('feat:'))!;
+  assert.ok(spec2014, 'Magic Initiate picked at Ability Score Improvement offers spell picks');
+  assert.equal(spec2014.className, null);
+  assert.deepEqual(spec2014.classOptions, ['Bard', 'Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard']);
+  draft2014.spellClasses[spec2014.key] = 'Wizard';
+  const library = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
+  const cantrips2014 = spellPickerEntries(library, 'Wizard', '2014', 0);
+  const toll = cantrips2014.find((entry) => entry.name === 'Toll the Dead')!;
+  assert.equal(toll.version, '2014', '2014 character gets the XGE 2014 spell');
+  const shield2014 = spellPickerEntries(library, 'Wizard', '2014', 1).find((entry) => entry.name === 'Shield')!;
+  draft2014.spellPicks[spec2014.key] = [
+    spellFromLibrary(toll, spec2014, '2014'),
+    spellFromLibrary(shield2014, spec2014, '2014'),
+  ];
+  const character2014 = buildCharacterFromDraft(blankCharacter(), draft2014, catalog2014, NOW);
+  assert.deepEqual(character2014.spells.items.map((spell) => spell.name).sort(), ['Shield', 'Toll the Dead']);
+  assert.equal(character2014.spells.items.find((spell) => spell.name === 'Toll the Dead')!.version, '2014');
+  assert.equal(character2014.spells.items.find((spell) => spell.name === 'Shield')!.freeCast, true);
 });

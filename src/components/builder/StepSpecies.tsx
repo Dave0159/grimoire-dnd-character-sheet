@@ -6,8 +6,11 @@ import { DndAssetImage } from '@/components/DndAssetImage';
 import { assetSrc } from '@/data/dnd/assets';
 import type { SpeciesOption } from '@/data/dnd/types';
 import { selectedValues } from '@/lib/builder/logic';
+import type { SpellGrantSpec } from '@/lib/builder/spells';
 import type { BuilderDraft } from '@/lib/builder/types';
+import type { Spell } from '@/lib/types';
 import { BuilderCard, ListStatus, SearchBox, SourceBadge, SourceSelect, TraitAccordion } from './BuilderBits';
+import { SpellPicker } from './SpellPicker';
 import { useSpeciesList } from './useCatalog';
 
 interface Props {
@@ -16,10 +19,14 @@ interface Props {
   onSelect: (species: SpeciesOption) => void;
   onClear: () => void;
   onChoice: (traitId: string, values: string[]) => void;
+  /** Spell picks granted by the species (Human Versatile Magic Initiate). */
+  spellSpecs: SpellGrantSpec[];
+  onSpellPicks: (key: string, picks: Spell[]) => void;
+  onSpellClass: (key: string, className: string) => void;
 }
 
 /** Step 1: Species (Race). List + detail with accordion traits. */
-export function StepSpecies({ draft, species, onSelect, onClear, onChoice }: Props) {
+export function StepSpecies({ draft, species, onSelect, onClear, onChoice, spellSpecs, onSpellPicks, onSpellClass }: Props) {
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
   const { entries, loading, error } = useSpeciesList(source, query);
@@ -93,6 +100,18 @@ export function StepSpecies({ draft, species, onSelect, onClear, onChoice }: Pro
               onChange={(values) => onChoice(trait.id, values)}
               ownerLabel={`species-${species.slug}`}
               defaultOpen={index === 0}
+            />
+          ))}
+
+          {spellSpecs.map((spec) => (
+            <SpellPicker
+              key={spec.key}
+              spec={spec}
+              picks={draft.spellPicks[spec.key] ?? []}
+              chosenClass={draft.spellClasses[spec.key] ?? null}
+              onChange={(picks) => onSpellPicks(spec.key, picks)}
+              onClassChange={(className) => onSpellClass(spec.key, className)}
+              defaultOpen
             />
           ))}
         </div>

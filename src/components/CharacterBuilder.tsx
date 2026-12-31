@@ -23,6 +23,7 @@ import {
   isCoreFeat,
   loadDraftCatalog,
   recommendedEquipmentCoins,
+  spellGrantSpecs,
   stepComplete,
   type BuilderCatalog,
   type BuilderIssues,
@@ -36,7 +37,7 @@ import {
   type ClassPackChoice,
   type DraftDetails,
 } from '@/lib/builder/types';
-import type { Character, Coins, InventoryItem } from '@/lib/types';
+import type { Character, Coins, InventoryItem, Spell } from '@/lib/types';
 import { StepAbilities } from './builder/StepAbilities';
 import { StepBackground } from './builder/StepBackground';
 import { StepClass } from './builder/StepClass';
@@ -213,6 +214,30 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
       if (clean.length > 0) choices[key] = clean;
       else delete choices[key];
       return { ...previous, choices };
+    });
+  }, []);
+
+  const setSpellPicks = useCallback((key: string, picks: Spell[]) => {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const spellPicks = { ...previous.spellPicks };
+      if (picks.length > 0) spellPicks[key] = picks;
+      else delete spellPicks[key];
+      return { ...previous, spellPicks };
+    });
+  }, []);
+
+  const setSpellClass = useCallback((key: string, className: string) => {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const spellClasses = { ...previous.spellClasses };
+      const clean = className.trim();
+      if (clean) spellClasses[key] = clean;
+      else delete spellClasses[key];
+      const spellPicks = { ...previous.spellPicks };
+      // A different spell list makes the old picks invalid.
+      if ((previous.spellClasses[key] ?? '') !== clean) delete spellPicks[key];
+      return { ...previous, spellClasses, spellPicks };
     });
   }, []);
 
@@ -446,6 +471,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
     () => (draft ? draftIssues(draft, catalog) : { species: [], background: [], class: [], abilities: [], equipment: [], next: [] }),
     [draft, catalog],
   );
+
+  // Places where the character gains spells and may pick them now.
+  const spellSpecs = useMemo(() => (draft ? spellGrantSpecs(draft, catalog) : []), [draft, catalog]);
 
   // Preview mapped onto a full sheet: used by the PDF export and the HP card.
   const preview = useMemo(() => {
@@ -705,6 +733,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onSelect={selectSpecies}
               onClear={clearSpecies}
               onChoice={(traitId, values) => setChoice('species', traitId, values)}
+              spellSpecs={spellSpecs.filter((spec) => spec.key === 'species:versatile')}
+              onSpellPicks={setSpellPicks}
+              onSpellClass={setSpellClass}
             />
           ) : null}
           {stepIndex === 1 ? (
@@ -715,6 +746,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onChoice={(traitId, values) => setChoice('background', traitId, values)}
               onPatch={patch}
               onDetails={patchDetails}
+              spellSpecs={spellSpecs.filter((spec) => spec.key === 'background:origin-feat')}
+              onSpellPicks={setSpellPicks}
+              onSpellClass={setSpellClass}
             />
           ) : null}
           {stepIndex === 2 ? (
@@ -738,6 +772,9 @@ export function CharacterBuilder({ characterId }: { characterId: string }) {
               onLevel={setClassLevel}
               onLevel2={setSecondClassLevel}
               onFeatChoice={(key, values) => setChoice('feat', key, values)}
+              spellSpecs={spellSpecs.filter((spec) => spec.key.endsWith(':spellcasting') || spec.key.startsWith('feat:'))}
+              onSpellPicks={setSpellPicks}
+              onSpellClass={setSpellClass}
             />
           ) : null}
           {stepIndex === 3 ? (

@@ -137,7 +137,7 @@ export function SpellLibraryModal({ character, refreshKey, onClose, onAdd, onEdi
   }
 
   const homebrewCount = entries.filter((entry) => entry.homebrew).length;
-  const phbCount = entries.length - homebrewCount;
+  const bookCount = entries.length - homebrewCount;
 
   return (
     <ModalShell
@@ -150,8 +150,9 @@ export function SpellLibraryModal({ character, refreshKey, onClose, onAdd, onEdi
       <div className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="max-w-xl text-[11px] leading-relaxed text-ink/50">
-            Spells are grouped by class. The Akashic Record holds the PHB 2024 list ({phbCount}) and {homebrewCount} homebrew{' '}
-            {homebrewCount === 1 ? 'spell' : 'spells'} shared by users. Added spells appear in the PDF import review too.
+            Spells are grouped by class. The Akashic Record holds the core lists — PHB 2024 and Xanathar&apos;s Guide to Everything
+            (2014 and 2024), {bookCount} spells — and {homebrewCount} homebrew {homebrewCount === 1 ? 'spell' : 'spells'} shared by users.
+            Added spells appear in the PDF import review too.
           </p>
           <button type="button" onClick={onCreate} className="btn btn-crimson btn-sm min-h-9 shrink-0">
             <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Homebrew spell
@@ -213,7 +214,7 @@ export function SpellLibraryModal({ character, refreshKey, onClose, onAdd, onEdi
             </label>
             <select id="library-source" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as 'all' | 'phb' | 'homebrew')} className="field min-h-10 text-sm">
               <option value="all">All sources</option>
-              <option value="phb">PHB 2024 only</option>
+              <option value="phb">PHB + Xanathar&apos;s only</option>
               <option value="homebrew">Homebrew only</option>
             </select>
           </div>

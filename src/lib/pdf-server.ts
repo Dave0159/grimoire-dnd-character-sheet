@@ -3,10 +3,11 @@ import { extractText, getDocumentProxy } from 'unpdf';
 import { mapAcroFields, mapDiceCloudLayout, mapPdfText, mapRoll20Text, mapShardLayout, mapShardText, type AcroField, type PositionedText } from './pdf';
 import { enrichImportedSpells, normalizeLibraryList } from './spell-library';
 import phbSpellsJson from '../data/phb-spells.json';
+import xgeSpellsJson from '../data/xge-spells.json';
 import type { ImportResult, SpellLibraryEntry } from './types';
 
-/** PHB 2024 spell list bundled with the app, so PDF imports work before the database is seeded. */
-const BUILTIN_SPELLS: SpellLibraryEntry[] = normalizeLibraryList(phbSpellsJson);
+/** PHB 2024 and Xanathar's Guide spell lists bundled with the app, so PDF imports work before the database is seeded. */
+const BUILTIN_SPELLS: SpellLibraryEntry[] = normalizeLibraryList([...phbSpellsJson, ...xgeSpellsJson]);
 
 /** Fill empty spell fields from the library. Parsed PDF values always win. */
 function withLibrarySpells(result: ImportResult, library: SpellLibraryEntry[]): ImportResult {

@@ -17,9 +17,12 @@ import {
   higherClassFeatures,
   selectedValues,
 } from '@/lib/builder/logic';
+import type { SpellGrantSpec } from '@/lib/builder/spells';
 import type { BuilderDraft, ChoiceOwner } from '@/lib/builder/types';
+import type { Spell } from '@/lib/types';
 import { proficiencyBonus } from '@/lib/dnd';
 import { Accordion, BuilderCard, ListStatus, SearchBox, SourceBadge, TraitAccordion } from './BuilderBits';
+import { SpellPicker } from './SpellPicker';
 import { useClassList } from './useCatalog';
 
 interface Props {
@@ -40,6 +43,10 @@ interface Props {
   onLevel2: (level: number) => void;
   /** Set the ability score increase picks of the feat chosen in an ASI feature, keyed by choice key. */
   onFeatChoice: (key: string, values: string[]) => void;
+  /** Spell picks offered on this step (class spell lists and Magic Initiate feats). */
+  spellSpecs: SpellGrantSpec[];
+  onSpellPicks: (key: string, picks: Spell[]) => void;
+  onSpellClass: (key: string, className: string) => void;
 }
 
 function range(from: number, to: number): number[] {
@@ -78,6 +85,9 @@ function ActiveClass({
   onChangeClass,
   onChoice,
   onFeatChoice,
+  spellSpecs,
+  onSpellPicks,
+  onSpellClass,
   children,
 }: {
   klass: ClassOption;
@@ -93,6 +103,9 @@ function ActiveClass({
   onChangeClass: () => void;
   onChoice: (owner: ChoiceOwner, traitId: string, values: string[]) => void;
   onFeatChoice: (key: string, values: string[]) => void;
+  spellSpecs: SpellGrantSpec[];
+  onSpellPicks: (key: string, picks: Spell[]) => void;
+  onSpellClass: (key: string, className: string) => void;
   children?: React.ReactNode;
 }) {
   const active = availableClassFeatures(klass, level, draft.choices, owner);
@@ -200,6 +213,17 @@ function ActiveClass({
             />
           );
         })}
+        {spellSpecs.map((spec) => (
+          <SpellPicker
+            key={spec.key}
+            spec={spec}
+            picks={draft.spellPicks[spec.key] ?? []}
+            chosenClass={draft.spellClasses[spec.key] ?? null}
+            onChange={(picks) => onSpellPicks(spec.key, picks)}
+            onClassChange={(className) => onSpellClass(spec.key, className)}
+            defaultOpen
+          />
+        ))}
         {level > 1 ? null : (
           <p className="text-[11px] leading-relaxed text-ink/45">
             Raise the Class Level dropdown to unlock the features of higher levels.
@@ -249,6 +273,9 @@ export function StepClass({
   onLevel,
   onLevel2,
   onFeatChoice,
+  spellSpecs,
+  onSpellPicks,
+  onSpellClass,
 }: Props) {
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
@@ -384,6 +411,9 @@ export function StepClass({
           onChangeClass={() => setPicker('main')}
           onChoice={(owner, traitId, values) => onChoice(owner === 'class2' ? 'class2' : 'class', traitId, values)}
           onFeatChoice={onFeatChoice}
+          spellSpecs={spellSpecs.filter((spec) => spec.key === 'class:spellcasting')}
+          onSpellPicks={onSpellPicks}
+          onSpellClass={onSpellClass}
         >
           <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-crimson/20 bg-[#fbf6ec] px-3 py-2">
@@ -423,6 +453,9 @@ export function StepClass({
           onChangeClass={() => setPicker('second')}
           onChoice={(owner, traitId, values) => onChoice(owner === 'class2' ? 'class2' : 'class', traitId, values)}
           onFeatChoice={onFeatChoice}
+          spellSpecs={spellSpecs.filter((spec) => spec.key === 'class2:spellcasting')}
+          onSpellPicks={onSpellPicks}
+          onSpellClass={onSpellClass}
         >
           <p className="mt-3 text-[12px] leading-relaxed text-ink/60">
             {klass?.name ?? 'First class'} {draft.classLevel} / {klass2.name} {draft.classLevel2} = character level {total}. Saving throws
@@ -430,6 +463,20 @@ export function StepClass({
           </p>
         </ActiveClass>
       ) : null}
+
+      {spellSpecs
+        .filter((spec) => spec.key.startsWith('feat:'))
+        .map((spec) => (
+          <SpellPicker
+            key={spec.key}
+            spec={spec}
+            picks={draft.spellPicks[spec.key] ?? []}
+            chosenClass={draft.spellClasses[spec.key] ?? null}
+            onChange={(picks) => onSpellPicks(spec.key, picks)}
+            onClassChange={(className) => onSpellClass(spec.key, className)}
+            defaultOpen
+          />
+        ))}
 
       {!hasSecond && klass && draft.classLevel < 20 ? (
         <BuilderCard

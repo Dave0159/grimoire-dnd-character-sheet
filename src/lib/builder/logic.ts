@@ -64,8 +64,18 @@ import type {
   SaveEntry,
   SavingThrows,
   Skills,
+  Spell,
   Uses,
 } from '../types';
+import { normalizeConditionEffectList, normalizeModifierList, normalizeScalingList } from '../spell-library';
+import {
+  MAGIC_INITIATE_CLASSES_2024,
+  SPELL_CLASS_ABILITY,
+  magicInitiateGrant,
+  parseSpellcastingCounts,
+  spellListClass,
+  type SpellGrantSpec,
+} from './spells';
 import {
   BUILDER_STEPS,
   type AbilityRollGroup,
@@ -154,6 +164,8 @@ export function blankDraft(ruleset: Ruleset = '2024'): BuilderDraft {
     abilityOther: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
     abilityOverride: { str: null, dex: null, con: null, int: null, wis: null, cha: null },
     equipment: { classPack: null, backgroundMode: null, items: [], otherPossessions: '', coins: blankCoins() },
+    spellPicks: {},
+    spellClasses: {},
   };
 }
 
@@ -240,6 +252,44 @@ function normalizeRollGroups(value: unknown): AbilityRollGroup[] {
   return groups;
 }
 
+/** Repair one builder-selected spell stored in the draft. */
+function normalizeDraftSpell(value: unknown): Spell | null {
+  if (!isRecord(value)) return null;
+  const name = text(value.name).trim();
+  if (!name) return null;
+  const roll = value.roll === 'attack' || value.roll === 'save' ? value.roll : null;
+  const ruleset = value.ruleset === '2014' || value.ruleset === '2024' ? value.ruleset : undefined;
+  return {
+    id: text(value.id) || uid(),
+    name,
+    level: clamp(intOr(value.level, 0), 0, 9),
+    school: text(value.school),
+    castingTime: text(value.castingTime),
+    range: text(value.range),
+    components: text(value.components),
+    duration: text(value.duration),
+    concentration: Boolean(value.concentration),
+    ritual: Boolean(value.ritual),
+    roll,
+    attackBonus: typeof value.attackBonus === 'number' && Number.isFinite(value.attackBonus) ? value.attackBonus : null,
+    saveDc: typeof value.saveDc === 'number' && Number.isFinite(value.saveDc) ? value.saveDc : null,
+    damage: text(value.damage),
+    damageType: text(value.damageType),
+    description: text(value.description),
+    source: text(value.source),
+    tags: stringList(value.tags),
+    freeCast: Boolean(value.freeCast),
+    ...(value.homebrew === undefined ? {} : { homebrew: Boolean(value.homebrew) }),
+    ...(text(value.version) ? { version: text(value.version) } : {}),
+    classes: stringList(value.classes),
+    modifiers: normalizeModifierList(value.modifiers),
+    higherLevels: normalizeScalingList(value.higherLevels),
+    spellConditions: normalizeConditionEffectList(value.spellConditions),
+    ...(text(value.libraryId) ? { libraryId: text(value.libraryId) } : {}),
+    ...(ruleset ? { ruleset } : {}),
+  };
+}
+
 /** Merge any stored JSON over a fresh draft. Unknown or broken fields fall back safely. */
 export function normalizeDraft(input: unknown): BuilderDraft {
   const base = blankDraft();
@@ -324,6 +374,23 @@ export function normalizeDraft(input: unknown): BuilderDraft {
     otherPossessions: text(equipment.otherPossessions),
     coins: normalizeCoins(equipment.coins),
   };
+  // Spells picked in the builder, keyed by the grant that gave them (class list, Magic Initiate, ...).
+  draft.spellPicks = {};
+  if (isRecord(input.spellPicks)) {
+    for (const [key, value] of Object.entries(input.spellPicks)) {
+      if (!/^[a-z0-9:_-]{1,120}$/i.test(key) || !Array.isArray(value)) continue;
+      const picks = value.map(normalizeDraftSpell).filter((spell): spell is Spell => !!spell).slice(0, 80);
+      if (picks.length > 0) draft.spellPicks[key] = picks;
+    }
+  }
+  draft.spellClasses = {};
+  if (isRecord(input.spellClasses)) {
+    for (const [key, value] of Object.entries(input.spellClasses)) {
+      if (!/^[a-z0-9:_-]{1,120}$/i.test(key)) continue;
+      const klass = spellListClass(text(value));
+      if (klass) draft.spellClasses[key] = klass;
+    }
+  }
   return draft;
 }
 
@@ -1108,6 +1175,132 @@ export function selectedFeats(keys: string[] | undefined): FeatOption[] {
   return allFeatOptions().filter((feat) => wanted.has(featKey(feat)));
 }
 
+function magicInitiateSpec(
+  key: string,
+  title: string,
+  source: string,
+  ruleset: Ruleset,
+  grant: { className: string | null; classOptions: string[] },
+): SpellGrantSpec {
+  const klass = grant.className;
+  const listName = klass ? `${klass} ` : '';
+  return {
+    key,
+    title,
+    source,
+    className: klass,
+    classOptions: grant.classOptions,
+    ability: klass ? SPELL_CLASS_ABILITY[klass] ?? null : null,
+    ruleset,
+    cantripCount: 2,
+    leveledCount: 1,
+    freeCastLeveled: true,
+    hint: `Choose 2 ${listName}cantrips and 1 level 1 ${listName}spell from the same spell list. The level 1 spell can be cast once per Long Rest without a spell slot.`,
+  };
+}
+
+/**
+ * Every place in the draft where the character gains spells and may pick them now:
+ * class Spellcasting / Pact Magic, the background's Magic Initiate origin feat, Human
+ * Versatile (2024), and Magic Initiate picked at an Ability Score Improvement feat.
+ */
+export function spellGrantSpecs(
+  draft: BuilderDraft,
+  catalog: Pick<BuilderCatalog, 'species' | 'background' | 'klass' | 'klass2'>,
+): SpellGrantSpec[] {
+  const specs: SpellGrantSpec[] = [];
+
+  // Background origin feat (PHB 2024): Magic Initiate (Cleric), (Druid), or (Wizard).
+  const background = catalog.background;
+  const originFeatName = background?.custom
+    ? draft.backgroundCustom.originFeatName.trim()
+    : background?.originFeat?.name ?? '';
+  if (originFeatName && background) {
+    const grant = magicInitiateGrant(originFeatName, background.ruleset);
+    if (grant) {
+      specs.push(magicInitiateSpec('background:origin-feat', originFeatName, originFeatName, background.ruleset, grant));
+    }
+  }
+
+  // Human (2024) Versatile: Origin feat picked in Step 1.
+  const species = catalog.species;
+  if (species?.slug === 'human' && species.ruleset === '2024') {
+    const versatile = selectedValues(draft, 'species', 'versatile')[0] ?? '';
+    const grant = magicInitiateGrant(versatile, species.ruleset);
+    if (grant) {
+      specs.push(magicInitiateSpec('species:versatile', 'Magic Initiate', 'Magic Initiate · Human Versatile', species.ruleset, grant));
+    }
+  }
+
+  // Class spellcasting: the class spell list for the class level.
+  const classes: { klass: ClassOption | null | undefined; owner: ChoiceOwner; level: number }[] = [
+    { klass: catalog.klass, owner: 'class', level: draft.classLevel },
+  ];
+  const hasSecond = !!(draft.classSlug2 && catalog.klass2 && catalog.klass2.slug !== catalog.klass?.slug);
+  if (hasSecond) classes.push({ klass: catalog.klass2, owner: 'class2', level: draft.classLevel2 });
+  for (const entry of classes) {
+    const klass = entry.klass;
+    if (!klass?.spellcasting) continue;
+    const listClass = spellListClass(klass.name);
+    if (!listClass) continue;
+    const feature = availableClassFeatures(klass, entry.level, draft.choices, entry.owner).find(
+      (trait) => trait.id === 'spellcasting' || trait.id === 'pact-magic',
+    );
+    if (!feature) continue;
+    const counts = parseSpellcastingCounts(feature.description);
+    let cantripCount = counts.cantrips;
+    // 2024 Cleric Divine Order (Thaumaturge) and Druid Primal Order (Magician) add one cantrip.
+    if (klass.ruleset === '2024') {
+      if (selectedValues(draft, entry.owner, 'divine-order').includes('Thaumaturge')) cantripCount += 1;
+      if (selectedValues(draft, entry.owner, 'primal-order').includes('Magician')) cantripCount += 1;
+    }
+    const parts: string[] = [];
+    if (cantripCount > 0) parts.push(`${cantripCount} ${listClass} cantrip${cantripCount === 1 ? '' : 's'}`);
+    if (counts.spells > 0) parts.push(`${counts.spells} level 1 ${listClass} spell${counts.spells === 1 ? '' : 's'}`);
+    else parts.push(`level 1 ${listClass} spells from your prepared list`);
+    specs.push({
+      key: `${entry.owner}:spellcasting`,
+      title: `${klass.name} ${feature.name}`,
+      source: `${klass.name} · ${feature.name}`,
+      className: listClass,
+      classOptions: [listClass],
+      ability: klass.spellcasting.ability,
+      ruleset: klass.ruleset,
+      cantripCount,
+      leveledCount: counts.spells,
+      freeCastLeveled: false,
+      hint: `Choose ${parts.join(' and ')}.`,
+    });
+  }
+
+  // Feats: Ability Score Improvement picks and extra feat keys (Magic Initiate, 2014 or 2024).
+  const featEntries: { key: string; feat: FeatOption }[] = [];
+  for (const [key, values] of Object.entries(draft.choices)) {
+    if (!isAsiChoiceKey(key)) continue;
+    const feat = featByKey(values[0]);
+    if (feat) featEntries.push({ key: `feat:${key}`, feat });
+  }
+  for (const feat of selectedFeats(draft.feats)) {
+    if (feat.expanded && !expandedRulesEnabled(draft.settings, feat.ruleset)) continue;
+    featEntries.push({ key: `feat:${featKey(feat)}`, feat });
+  }
+  for (const { key, feat } of featEntries) {
+    const grant = magicInitiateGrant(feat.name, feat.ruleset);
+    if (!grant) continue;
+    specs.push(
+      magicInitiateSpec(
+        key,
+        feat.ruleset === '2014' ? 'Magic Initiate' : `Magic Initiate · ${feat.source}`,
+        'Magic Initiate',
+        feat.ruleset,
+        grant,
+      ),
+    );
+  }
+
+  return specs;
+}
+
 /** Drop expanded (Xanathar's Guide) options from a trait while its source is off. */
 export function filterExpandedTrait(
   trait: Trait,
@@ -1564,6 +1757,54 @@ function pushAsiFeatFeatures(features: Feature[], draft: BuilderDraft): void {
 }
 
 /**
+ * Spells chosen in the builder, resolved against the current grants. Picks that no longer
+ * match their grant's spell list are dropped. When the player has not picked builder spells
+ * yet, the spells already on the sheet stay as they are.
+ */
+function draftSpellsFor(draft: BuilderDraft, catalog: BuilderCatalog, existing: Spell[]): Spell[] {
+  const specs = spellGrantSpecs(draft, catalog);
+  const hasAnyPicks = specs.some((spec) => (draft.spellPicks[spec.key]?.length ?? 0) > 0);
+  if (!hasAnyPicks) return existing;
+  const picked: Spell[] = [];
+  const seen = new Set<string>();
+  for (const spec of specs) {
+    const picks = draft.spellPicks[spec.key] ?? [];
+    if (picks.length === 0) continue;
+    const listClass = spec.className ?? spellListClass(draft.spellClasses[spec.key] ?? '');
+    if (!listClass) continue;
+    const wanted = listClass.toLowerCase();
+    const valid = picks.filter(
+      (spell) => !spell.classes?.length || spell.classes.some((name) => name.toLowerCase() === wanted),
+    );
+    const cantrips = valid.filter((spell) => spell.level === 0);
+    const leveled = valid.filter((spell) => spell.level > 0);
+    const chosen = [
+      ...(spec.cantripCount > 0 ? cantrips.slice(0, spec.cantripCount) : cantrips),
+      ...(spec.leveledCount > 0 ? leveled.slice(0, spec.leveledCount) : leveled),
+    ];
+    for (const spell of chosen) {
+      const key = `${spell.level}:${spell.name.trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      picked.push({
+        ...spell,
+        source: spec.source,
+        freeCast: spec.freeCastLeveled && spell.level > 0,
+        ...(spell.version === '2014' || spell.version === '2024' ? { ruleset: spell.version } : {}),
+      });
+    }
+  }
+  // Keep spells that came from the sheet (species, subclass, Akashic Record) unless they belong
+  // to a builder grant or repeat a picked spell.
+  const grantSources = new Set(specs.map((spec) => spec.source.trim().toLowerCase()));
+  const extras = existing.filter((spell) => {
+    if (grantSources.has((spell.source || '').trim().toLowerCase())) return false;
+    return !seen.has(`${spell.level}:${spell.name.trim().toLowerCase()}`);
+  });
+  return [...picked, ...extras];
+}
+
+/**
  * Map the finished draft onto a full Character sheet.
  * The base character keeps its id, share token/settings, owner, created_at, and portrait_url.
  */
@@ -1882,9 +2123,15 @@ export function buildCharacterFromDraft(base: Character, draft: BuilderDraft, ca
     actions,
     spells: {
       ...base.spells,
-      ability: klass?.spellcasting?.ability ?? klass2?.spellcasting?.ability ?? 'cha',
+      ability:
+        klass?.spellcasting?.ability ??
+        klass2?.spellcasting?.ability ??
+        spellGrantSpecs(draft, catalog)
+          .map((spec) => spec.ability ?? (spec.className ? SPELL_CLASS_ABILITY[spec.className] : null))
+          .find(Boolean) ??
+        'cha',
       className: classLabel,
-      items: [],
+      items: draftSpellsFor(draft, catalog, base.spells.items),
     },
     inventory: { coins, items },
     currency: { ...coins },

@@ -3,7 +3,7 @@
  * column while the wizard is open, and is mapped to the real sheet in one place
  * (`buildCharacterFromDraft` in logic.ts).
  */
-import type { AbilityKey, Coins, InventoryItem, Ruleset } from '../types';
+import type { AbilityKey, Coins, InventoryItem, Ruleset, Spell } from '../types';
 
 export type BuilderStepId = 'species' | 'background' | 'class' | 'abilities' | 'equipment' | 'next';
 
@@ -141,4 +141,8 @@ export interface BuilderDraft {
   /** Optional final "Override Score" per ability. */
   abilityOverride: Record<AbilityKey, number | null>;
   equipment: BuilderEquipmentState;
+  /** Spells selected in the builder, keyed by spell grant (e.g. "background:origin-feat", "class:spellcasting"). */
+  spellPicks: Record<string, Spell[]>;
+  /** Chosen spell list class for grants that let the player pick the list (e.g. Magic Initiate). */
+  spellClasses: Record<string, string>;
 }

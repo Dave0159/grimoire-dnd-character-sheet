@@ -4,8 +4,11 @@ import { useMemo, useState } from 'react';
 import { ALIGNMENTS, LIFESTYLES } from '@/data/dnd/options';
 import type { AbilityKey, BackgroundOption } from '@/data/dnd/types';
 import { backgroundTraits, selectedValues } from '@/lib/builder/logic';
+import type { SpellGrantSpec } from '@/lib/builder/spells';
 import type { BuilderDraft, DraftDetails } from '@/lib/builder/types';
+import type { Spell } from '@/lib/types';
 import { Accordion, BuilderCard, ChoiceFields, ListStatus, SearchBox, SourceBadge, SourceSelect, TraitAccordion } from './BuilderBits';
+import { SpellPicker } from './SpellPicker';
 import { useBackgroundList } from './useCatalog';
 
 interface Props {
@@ -15,6 +18,10 @@ interface Props {
   onChoice: (traitId: string, values: string[]) => void;
   onPatch: (patch: Partial<BuilderDraft>) => void;
   onDetails: (patch: Partial<DraftDetails>) => void;
+  /** Spell picks granted by the background (Magic Initiate from the origin feat). */
+  spellSpecs: SpellGrantSpec[];
+  onSpellPicks: (key: string, picks: Spell[]) => void;
+  onSpellClass: (key: string, className: string) => void;
 }
 
 function TextField({
@@ -76,7 +83,7 @@ function TextAreaField({
 }
 
 /** Step 2: Background accordions + Character Details on the same step. */
-export function StepBackground({ draft, background, onSelect, onChoice, onPatch, onDetails }: Props) {
+export function StepBackground({ draft, background, onSelect, onChoice, onPatch, onDetails, spellSpecs, onSpellPicks, onSpellClass }: Props) {
   const [source, setSource] = useState('all');
   const [query, setQuery] = useState('');
   const { entries, loading, error } = useBackgroundList(source, query);
@@ -333,6 +340,18 @@ export function StepBackground({ draft, background, onSelect, onChoice, onPatch,
               <p className="mt-1 text-[13px] leading-relaxed text-ink/75">{background.feature.description}</p>
             </Accordion>
           ) : null}
+
+          {spellSpecs.map((spec) => (
+            <SpellPicker
+              key={spec.key}
+              spec={spec}
+              picks={draft.spellPicks[spec.key] ?? []}
+              chosenClass={draft.spellClasses[spec.key] ?? null}
+              onChange={(picks) => onSpellPicks(spec.key, picks)}
+              onClassChange={(className) => onSpellClass(spec.key, className)}
+              defaultOpen
+            />
+          ))}
 
           {skillTrait ? (
             <TraitAccordion
