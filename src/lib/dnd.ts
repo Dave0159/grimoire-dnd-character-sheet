@@ -209,13 +209,13 @@ function hasIronChin(features: Pick<Feature, 'name'>[] | undefined): boolean {
   return (features ?? []).some((feature) => feature.name === 'Iron Chin');
 }
 
-/** AC from worn armor and shields: 10 + DEX when nothing is worn, like D&D Beyond. */
+/** AC from worn armor and shields: unarmored 10 + DEX, or the worn armor formula, plus shield. */
 export function armorClassFor(
   character: Pick<Character, 'ability_scores' | 'inventory'> & { features?: Pick<Feature, 'name'>[] },
 ): number {
   const dexMod = abilityModifier(character.ability_scores.dex);
-  let bestArmor = 10 + dexMod;
   let shield = 0;
+  let bestArmor: number | null = null;
   let wearingArmor = false;
   for (const item of character.inventory.items) {
     if (!item.equipped) continue;
@@ -226,14 +226,20 @@ export function armorClassFor(
     } else {
       wearingArmor = true;
       const value = stats.ac + (stats.dex ? Math.min(dexMod, stats.maxDex ?? 99) : 0);
-      if (value > bestArmor) bestArmor = value;
+      if (bestArmor === null || value > bestArmor) bestArmor = value;
     }
   }
-  // Iron Chin (Pugilist): base AC 12 + CON while wearing no armor and no Shield.
-  if (!wearingArmor && shield === 0 && hasIronChin(character.features)) {
-    bestArmor = Math.max(bestArmor, 12 + abilityModifier(character.ability_scores.con));
+  // Armor replaces the unarmored base; unarmored (and Iron Chin) apply only with no armor worn.
+  let base: number;
+  if (bestArmor !== null) {
+    base = bestArmor;
+  } else {
+    base = 10 + dexMod;
+    if (shield === 0 && hasIronChin(character.features)) {
+      base = Math.max(base, 12 + abilityModifier(character.ability_scores.con));
+    }
   }
-  return bestArmor + shield;
+  return base + shield;
 }
 
 /** Changes that can move AC: DEX and CON scores, Iron Chin, or the equipped armor and shield list. */
