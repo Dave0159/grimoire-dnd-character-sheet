@@ -204,58 +204,180 @@ export function armorStatsFor(item: InventoryItem): ArmorStats | null {
   return null;
 }
 
-/** True when the character has Iron Chin (Pugilist) or another feature that sets an unarmored base AC. */
-function hasIronChin(features: Pick<Feature, 'name'>[] | undefined): boolean {
-  return (features ?? []).some((feature) => feature.name === 'Iron Chin');
+type ArmorFeature = Pick<Feature, 'name'> & Partial<Pick<Feature, 'description' | 'source'>>;
+
+interface ArmorInput {
+  ability_scores: AbilityScores;
+  inventory: Character['inventory'];
+  features?: ArmorFeature[];
+  spells?: Pick<SpellSection, 'items'>;
+  proficiencies?: Pick<Character['proficiencies'], 'armor'>;
+  class_line?: string;
 }
 
-/** AC from worn armor and shields: unarmored 10 + DEX, or the worn armor formula, plus shield. */
-export function armorClassFor(
-  character: Pick<Character, 'ability_scores' | 'inventory'> & { features?: Pick<Feature, 'name'>[] },
-): number {
-  const dexMod = abilityModifier(character.ability_scores.dex);
+interface AcBaseOption {
+  value: number;
+  allowsShield: boolean;
+}
+
+function armorFeatureName(feature: ArmorFeature): string {
+  return feature.name.trim().toLowerCase();
+}
+
+function hasFeatureNamed(features: ArmorFeature[] | undefined, name: string): boolean {
+  const target = name.trim().toLowerCase();
+  return (features ?? []).some((feature) => armorFeatureName(feature) === target);
+}
+
+function armorFeatureText(features: ArmorFeature[] | undefined): string {
+  return (features ?? [])
+    .map((feature) => `${feature.name} ${feature.source ?? ''} ${feature.description ?? ''}`)
+    .join(' ')
+    .toLowerCase();
+}
+
+/** Fighting Style: Defense adds +1 AC while wearing armor. */
+function hasDefenseStyle(features: ArmorFeature[] | undefined): boolean {
+  return (features ?? []).some(
+    (feature) =>
+      armorFeatureName(feature) === 'defense' ||
+      /chosen fighting style:[^\n]*\bdefense\b/i.test(feature.description ?? ''),
+  );
+}
+
+function hasMediumArmorMaster(features: ArmorFeature[] | undefined): boolean {
+  return hasFeatureNamed(features, 'Medium Armor Master') || /\bmedium armor master\b/i.test(armorFeatureText(features));
+}
+
+function hasArmorOfShadows(features: ArmorFeature[] | undefined): boolean {
+  return (features ?? []).some((feature) => {
+    if (armorFeatureName(feature) === 'armor of shadows') return true;
+    return /eldritch invocation/i.test(armorFeatureName(feature)) && /armor of shadows/i.test(feature.description ?? '');
+  });
+}
+
+/** Mage Armor (spell or Armor of Shadows invocation) gives a 13 + DEX base AC while unarmored. */
+function hasMageArmor(input: ArmorInput): boolean {
+  if ((input.spells?.items ?? []).some((spell) => spell.name.trim().toLowerCase() === 'mage armor')) return true;
+  if (hasFeatureNamed(input.features, 'Mage Armor')) return true;
+  return hasArmorOfShadows(input.features);
+}
+
+/** Barkskin sets a floor of 17 on the final AC. */
+function hasBarkskin(input: ArmorInput): boolean {
+  if ((input.spells?.items ?? []).some((spell) => spell.name.trim().toLowerCase() === 'barkskin')) return true;
+  return hasFeatureNamed(input.features, 'Barkskin');
+}
+
+/** Alternative unarmored base formulas. All are valid only while no armor is worn. */
+function unarmoredBaseOptions(input: ArmorInput, dexMod: number): AcBaseOption[] {
+  const options: AcBaseOption[] = [];
+  const scores = input.ability_scores;
+  for (const feature of input.features ?? []) {
+    if (armorFeatureName(feature) !== 'unarmored defense') continue;
+    const text = `${feature.description ?? ''} ${feature.source ?? ''} ${input.class_line ?? ''}`.toLowerCase();
+    // Barbarian: 10 + DEX + CON, Shield allowed. Monk: 10 + DEX + WIS, no Shield.
+    if (/\bconstitution\b|\bbarbarian\b/.test(text)) {
+      options.push({ value: 10 + dexMod + abilityModifier(scores.con), allowsShield: true });
+    }
+    if (/\bwisdom\b|\bmonk\b/.test(text)) {
+      options.push({ value: 10 + dexMod + abilityModifier(scores.wis), allowsShield: false });
+    }
+  }
+  if (hasFeatureNamed(input.features, 'Draconic Resilience')) {
+    options.push({ value: 10 + dexMod + abilityModifier(scores.cha), allowsShield: true });
+  }
+  if (hasFeatureNamed(input.features, 'Dazzling Footwork')) {
+    options.push({ value: 10 + dexMod + abilityModifier(scores.cha), allowsShield: false });
+  }
+  if (hasFeatureNamed(input.features, 'Iron Chin')) {
+    options.push({ value: 12 + abilityModifier(scores.con), allowsShield: false });
+  }
+  if (hasMageArmor(input)) {
+    options.push({ value: 13 + dexMod, allowsShield: true });
+  }
+  return options;
+}
+
+/** null means the sheet has no armor proficiency text yet, so assume Shield training. */
+function shieldTraining(input: ArmorInput): boolean | null {
+  const armor = (input.proficiencies?.armor ?? '').trim();
+  if (!armor) return null;
+  return /shield/i.test(armor);
+}
+
+/**
+ * Final AC: choose one valid base formula (highest wins, formulas never stack), then add stacking
+ * bonuses (Shield, Defense), then apply an AC floor (Barkskin).
+ */
+export function armorClassFor(input: ArmorInput): number {
+  const dexMod = abilityModifier(input.ability_scores.dex);
+  const dexScore = asInt(input.ability_scores.dex, 10);
   let shield = 0;
+  let hasShield = false;
   let bestArmor: number | null = null;
-  let wearingArmor = false;
-  for (const item of character.inventory.items) {
+  const mediumMaster = hasMediumArmorMaster(input.features);
+  for (const item of input.inventory.items) {
     if (!item.equipped) continue;
     const stats = armorStatsFor(item);
     if (!stats) continue;
     if (stats.kind === 'shield') {
+      hasShield = true;
       shield = Math.max(shield, stats.ac);
     } else {
-      wearingArmor = true;
-      const value = stats.ac + (stats.dex ? Math.min(dexMod, stats.maxDex ?? 99) : 0);
+      // Medium Armor Master raises the DEX cap from +2 to +3 when DEX is 16+.
+      const cap = stats.dex ? (mediumMaster && stats.maxDex === 2 && dexScore >= 16 ? 3 : stats.maxDex ?? 99) : 0;
+      const value = stats.ac + (stats.dex ? Math.min(dexMod, cap) : 0);
       if (bestArmor === null || value > bestArmor) bestArmor = value;
     }
   }
-  // Armor replaces the unarmored base; unarmored (and Iron Chin) apply only with no armor worn.
   let base: number;
+  let allowsShield = true;
   if (bestArmor !== null) {
+    // Worn armor replaces the unarmored base; other base formulas never stack with it.
     base = bestArmor;
   } else {
-    base = 10 + dexMod;
-    if (shield === 0 && hasIronChin(character.features)) {
-      base = Math.max(base, 12 + abilityModifier(character.ability_scores.con));
+    const candidates: AcBaseOption[] = [{ value: 10 + dexMod, allowsShield: true }, ...unarmoredBaseOptions(input, dexMod)];
+    // A Shield blocks base formulas that require no Shield (Monk, Dazzling Footwork, Iron Chin).
+    const valid = hasShield ? candidates.filter((option) => option.allowsShield) : candidates;
+    let chosen = valid[0];
+    for (const option of valid) {
+      if (option.value > chosen.value) chosen = option;
     }
+    base = chosen.value;
+    allowsShield = chosen.allowsShield;
   }
-  return base + shield;
+  // Bonuses stack on the chosen base formula.
+  const trained = shieldTraining(input);
+  const shieldBonus = hasShield && allowsShield && trained !== false ? shield : 0;
+  const defenseBonus = bestArmor !== null && hasDefenseStyle(input.features) ? 1 : 0;
+  let ac = base + shieldBonus + defenseBonus;
+  // Barkskin sets a floor on the final AC, after bonuses and penalties.
+  if (hasBarkskin(input)) ac = Math.max(ac, 17);
+  return ac;
 }
 
-/** Changes that can move AC: DEX and CON scores, Iron Chin, or the equipped armor and shield list. */
-function armorKey(character: Pick<Character, 'ability_scores' | 'inventory'> & { features?: Pick<Feature, 'name'>[] }): string {
+/** Changes that can move AC: ability scores, AC features, Mage Armor, Barkskin, shield training, or worn gear. */
+function armorKey(input: ArmorInput): string {
+  const dexMod = abilityModifier(input.ability_scores.dex);
   return JSON.stringify([
-    asInt(character.ability_scores.dex, 10),
-    asInt(character.ability_scores.con, 10),
-    hasIronChin(character.features),
-    character.inventory.items.flatMap((item) => {
+    asInt(input.ability_scores.dex, 10),
+    asInt(input.ability_scores.con, 10),
+    asInt(input.ability_scores.wis, 10),
+    asInt(input.ability_scores.cha, 10),
+    unarmoredBaseOptions(input, dexMod).map((option) => [option.value, option.allowsShield]),
+    hasDefenseStyle(input.features),
+    hasMediumArmorMaster(input.features),
+    hasBarkskin(input),
+    shieldTraining(input),
+    input.inventory.items.flatMap((item) => {
       const stats = armorStatsFor(item);
       return stats ? [[item.id, item.name, item.equipped, stats]] : [];
     }),
   ]);
 }
 
-/** Recompute AC from worn armor when equipment or DEX changed. A manual AC edit wins. */
+/** Recompute AC when equipment, ability scores, or AC features changed. A manual AC edit wins. */
 export function syncArmorClass(next: Character, previous: Character): Character {
   if (next.ac !== previous.ac) return next;
   if (armorKey(next) === armorKey(previous)) return next;

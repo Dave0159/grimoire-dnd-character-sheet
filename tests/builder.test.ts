@@ -601,7 +601,7 @@ test('2024 draft maps to a complete Dwarf Fighter sheet through one door', async
   assert.equal(chainMail.armorKind, 'armor');
   assert.equal(chainMail.acBase, 16);
   assert.equal(character.inventory.items.find((item) => item.name === 'Greatsword')?.equipped, true, 'weapons stay equipped');
-  // Equipping Chain Mail on the sheet raises AC to 16 (DEX does not apply).
+  // Equipping Chain Mail on the sheet raises AC to 17: Chain Mail 16 (no DEX) + Defense fighting style +1.
   const wearingMail = {
     ...character,
     inventory: {
@@ -609,8 +609,8 @@ test('2024 draft maps to a complete Dwarf Fighter sheet through one door', async
       items: character.inventory.items.map((item) => (item.id === chainMail.id ? { ...item, equipped: true } : item)),
     },
   };
-  assert.equal(armorClassFor(wearingMail), 16);
-  assert.equal(syncArmorClass(wearingMail, character).ac, 16);
+  assert.equal(armorClassFor(wearingMail), 17);
+  assert.equal(syncArmorClass(wearingMail, character).ac, 17);
   assert.equal(character.inventory.items.find((item) => item.name === 'Quiver')?.category, 'backpack');
   assert.deepEqual(character.inventory.coins, { cp: 0, sp: 0, ep: 0, gp: 18, pp: 0 });
   assert.deepEqual(character.currency, character.inventory.coins);

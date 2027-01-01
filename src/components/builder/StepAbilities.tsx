@@ -354,7 +354,9 @@ export function StepAbilities({ draft, species, background, onPatch }: Props) {
                                 aria-label={`Assign rolled ${total} to an ability`}
                               >
                                 <option value="">--</option>
-                                {ABILITY_KEYS.map((key) => (
+                                {ABILITY_KEYS.filter(
+                                  (key) => key === cell.assign || !group.cells.some((other, index) => index !== cellIndex && other.assign === key),
+                                ).map((key) => (
                                   <option key={key} value={key}>
                                     {ABILITY_SHORT[key]}
                                   </option>
